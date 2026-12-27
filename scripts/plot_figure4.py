@@ -13,7 +13,7 @@ MODELS = {'gscd':'GSC-HNN','gscd_nosplit':'GSC-no-split','gsympnet':'G-SympNet',
           'hnn':'HNN','hnn_implicit':'HNN-Implicit','hnn_symp':'HNN-sep-symp','node':'NODE'}
 FIELDS = {'mse':'Rollout MSE', 'section_cloud_rmse':'Section RMSE',
           'return_map_cloud_rmse':'Return RMSE', 'max_p_phi_drift':r'$p_\phi$ drift'}
-HERE = Path(__file__).resolve().parent
+FIGURE_DIR = Path(__file__).resolve().parents[1] / 'results' / 'figures' / 'spherical_pendulum'
 
 
 def aggregate(path):
@@ -104,7 +104,7 @@ def draw(rows,out):
 if __name__=='__main__':
     parser=ArgumentParser()
     parser.add_argument('--rollouts',type=Path)
-    parser.add_argument('--out',type=Path,default=HERE)
+    parser.add_argument('--out',type=Path,default=FIGURE_DIR)
     args=parser.parse_args()
     args.out.mkdir(parents=True,exist_ok=True)
     if args.rollouts is not None:
@@ -114,6 +114,6 @@ if __name__=='__main__':
             writer.writeheader()
             writer.writerows(entries)
     else:
-        with (HERE/'figure4_values.csv').open(encoding='utf8',newline='') as stream:
+        with (FIGURE_DIR/'figure4_values.csv').open(encoding='utf8',newline='') as stream:
             entries=list(csv.DictReader(stream))
     draw(entries,args.out)
