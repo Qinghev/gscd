@@ -1,0 +1,30 @@
+{
+  "cpu": "INTEL(R) XEON(R) PLATINUM 8573C",
+  "torch": "2.6.0+cpu",
+  "numpy": "2.3.5",
+  "python": "3.12.16",
+  "threads": 1,
+  "post_predictor_corrections": 4,
+  "repeats": 3,
+  "precision": "float64",
+  "warmup_steps": 25,
+  "timed": "Full test batch, all steps and trajectory stacking, cached operator. Excludes loading, construction, metrics and I/O. Rotated order. CPU thread seconds.",
+  "setup": "median of 5 blocks of 100 builds, microseconds per construction, includes L from R",
+  "sha256": {
+    "checkpoints/toda/gscd/multiseed/seed_0/best.pt": "4a051f6d9a3e0f14c4c4c261b2860398b6fec6ddde8285bad38c03382e0d4c52",
+    "checkpoints/toda/gscd/multiseed/seed_1/best.pt": "626b64285d8c71f2705c95e0520a9db7fb2dbe5b58e169b55930ca9629cb4c3b",
+    "checkpoints/toda/gscd/multiseed/seed_2/best.pt": "cc1431d3a7eac50a69cf93f77feba10704de5249c15724d906c4d4ce224a173c",
+    "checkpoints/toda/gscd/multiseed/seed_3/best.pt": "a8a33d9293b160ce6d7643f973f7cc31f6111fb9baab084a6171c7a2ec76eef5",
+    "checkpoints/toda/gscd/multiseed/seed_4/best.pt": "a2c61bf1ff40c63155de51cb719b9085ade6a0cd52aa843e488cdc94e2237e6f",
+    "checkpoints/spherical_pendulum/gscd/multiseed/seed_0/best.pt": "d98d9bec3581de5ea6913090699f29d02e96e37d40b8e788b7d9ffda8444ef35",
+    "checkpoints/spherical_pendulum/gscd/multiseed/seed_1/best.pt": "cb4b81a3dd0e869d7d0cc6f3be2c3c961267b7b54147adf12e60c3d21f136401",
+    "checkpoints/spherical_pendulum/gscd/multiseed/seed_2/best.pt": "39aad269d631c83d687061de60835592b111e786141aaf66de038dfe9ace0c1a",
+    "checkpoints/spherical_pendulum/gscd/multiseed/seed_3/best.pt": "0d1f20fd957c0f7b968309cc769abbad4a1f74822b4ffa88d34f95e9f1abab66",
+    "checkpoints/spherical_pendulum/gscd/multiseed/seed_4/best.pt": "df0252c5d29f700504f2dcab97fa4f450cdc80b59fc96c96ebf397f02534198b",
+    "checkpoints/spherical_pendulum/gscd_nosplit/multiseed/seed_0/best.pt": "bf32f068a5602182fbf36a58d9daad1cc90a5ab3bbbe8c60edb5ab5fa5ded425",
+    "checkpoints/spherical_pendulum/gscd_nosplit/multiseed/seed_1/best.pt": "a9a876a3f545dc0ba5a07ffdb10300bbe47c688451e202d5a290bca558c8df86",
+    "checkpoints/spherical_pendulum/gscd_nosplit/multiseed/seed_2/best.pt": "720d7919a7e9a69f43c6bf5bbbda724335047ab920408f56cefd41289d69b91e",
+    "checkpoints/spherical_pendulum/gscd_nosplit/multiseed/seed_3/best.pt": "7fedcee55b851bb15b3183a00b1f5bc6b1c4b0073276082ca3f436710e6fd27a",
+    "checkpoints/spherical_pendulum/gscd_nosplit/multiseed/seed_4/best.pt": "935834eafe61268f19ccb0114f7187af66620124f64fabbb7f5a4dd9bb8d2174"
+  }
+}
