@@ -338,57 +338,86 @@ def render(rows: dict[str, dict], output_dir: Path, stem: str) -> list[Path]:
     return outputs + [coverage_path, audit_path]
 
 
-def figure4_summary():
-    """Use the same seven models and per-seed aggregation as the published figure."""
-    from plot_figure4 import aggregate
-
-    path = RESULTS / "spherical_pendulum" / "rollouts.csv"
+def figure4_summary(path: Path):
+    """Average over 20 initial conditions per seed, then over five seeds."""
+    with path.open(encoding="utf-8", newline="") as stream:
+        raw = list(csv.DictReader(stream))
     digest = hashlib.sha256(path.read_bytes()).hexdigest()
-    rows = {}
-    for entry in aggregate(path):
-        model, metric = entry["checkpoint_model"], entry["metric"]
-        row = rows.setdefault(
-            model,
-            {
-                "_input_path": path.relative_to(REPO).as_posix(),
-                "_input_sha256": digest,
-                "_comparison_metadata": {"evaluation_schema": "figure4_rollouts"},
-            },
-        )
-        row[metric + "_seed_mean"] = entry["mean"]
-        row[metric + "_seed_std"] = entry["sample_sd"]
-        # The CSV identifies valid pairs but does not encode reference eligibility.
-        if metric in ("section_cloud_rmse", "return_map_cloud_rmse"):
-            row[metric.split("_")[0] + "_valid_pairs"] = entry["eligible_rollouts"]
-    return rows
+    source = path.relative_to(REPO).as_posix() if path.is_relative_to(REPO) else path.name
+    rows, table = {}, []
+    groups = {model: [] for model in MODEL_ORDER}
+    for model in MODEL_ORDER:
+        rows[model] = {
+            "_input_path": source,
+            "_input_sha256": digest,
+            "_comparison_metadata": {"evaluation_schema": "figure4_rollouts"},
+        }
+        for seed in range(5):
+            group = [r for r in raw if r["model"] == model and int(r["seed"]) == seed]
+            if sorted(int(r["ic"]) for r in group) != list(range(20)):
+                raise ValueError(f"Expected ICs 0-19 exactly once for {model}, seed {seed}")
+            groups[model].append(group)
+
+    for metric in ("mse", "section_cloud_rmse", "return_map_cloud_rmse", "max_p_phi_drift"):
+        for model, row in rows.items():
+            means, counts = [], []
+            for seed, group in enumerate(groups[model]):
+                values = np.array([float(r[metric]) for r in group])
+                valid = values[~np.isnan(values)]
+                if not valid.size or not np.isfinite(valid).all():
+                    raise ValueError(f"Invalid {metric} for {model}, seed {seed}")
+                means.append(float(valid.mean()))
+                counts.append(len(valid))
+            mean_key, sd_key = metric + "_seed_mean", metric + "_seed_std"
+            row[mean_key] = float(np.mean(means))
+            row[sd_key] = float(np.std(means, ddof=1))
+            # The CSV reports valid comparisons but lacks reference eligibility.
+            if metric in ("section_cloud_rmse", "return_map_cloud_rmse"):
+                row[metric.split("_")[0] + "_valid_pairs"] = sum(counts)
+            ratio, scaled_sd = normalized(rows, model, mean_key, sd_key)
+            table.append(dict(
+                model=MODEL_LABELS[model], checkpoint_model=model, metric=metric,
+                mean=row[mean_key], sample_sd=row[sd_key], reference_mean=rows["gscd"][mean_key],
+                normalized_mean=ratio, normalized_sd=scaled_sd, eligible_rollouts=sum(counts),
+                **{f"n_seed_{i}": value for i, value in enumerate(counts)},
+                **{f"mean_seed_{i}": value for i, value in enumerate(means)},
+            ))
+    return rows, table
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--inputs", nargs="+", type=Path, help="Evaluation JSON summaries.")
+    source.add_argument("--rollouts", type=Path, help="Rollout CSV for Figure 4 and figure4_values.csv.")
     parser.add_argument(
-        "--inputs",
-        nargs="+",
-        type=Path,
-        help="Evaluation JSON summaries. Prefer the meridian evaluation, then the published Figure 4 rollouts.",
-    )
-    parser.add_argument(
-        "--output-dir",
+        "--output-dir", "--out",
         type=Path,
         default=RESULTS / "figures" / "spherical_pendulum",
     )
-    parser.add_argument(
-        "--stem",
-        default="spherical_pendulum_metric_dotplot_review_20261204",
-    )
+    parser.add_argument("--stem", help="Override the PDF and PNG filename stem.")
     args = parser.parse_args()
 
-    if args.inputs is None:
+    if args.inputs is None and args.rollouts is None:
         summary = RESULTS / "spherical_pendulum_meridian_review_20261204.json"
         if summary.is_file():
             args.inputs = [summary]
-    rows = merged_summary(args.inputs) if args.inputs else figure4_summary()
-    for output in render(rows, args.output_dir, args.stem):
+    if args.inputs:
+        rows = merged_summary(args.inputs)
+        stem = "spherical_pendulum_metric_dotplot_review_20261204"
+    else:
+        path = args.rollouts or RESULTS / "spherical_pendulum" / "rollouts.csv"
+        rows, table = figure4_summary(path.resolve())
+        stem = "spherical_pendulum_metric_dotplot_with_gsympnet_5seed"
+    for output in render(rows, args.output_dir, args.stem or stem):
         print(f"Wrote {output}")
+    if args.rollouts:
+        target = args.output_dir / "figure4_values.csv"
+        with target.open("w", encoding="utf-8", newline="") as stream:
+            writer = csv.DictWriter(stream, fieldnames=list(table[0]))
+            writer.writeheader()
+            writer.writerows(table)
+        print(f"Wrote {target}")
 
 
 if __name__ == "__main__":

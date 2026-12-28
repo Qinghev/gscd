@@ -23,8 +23,15 @@
   `results/figures/spherical_pendulum/spherical_pendulum_metric_dotplot_with_gsympnet_5seed.pdf`.
 
 In a clean checkout, run `python scripts/plot_spherical_pendulum_metric_dotplot.py`
-to redraw the three manuscript panels from the CSV. To evaluate the
-checkpoints and plot the new results, run both commands below.
+to redraw the three manuscript panels from the CSV. To reproduce the
+same figure and the accompanying `figure4_values.csv` in a separate directory, run
+
+```bash
+python scripts/plot_spherical_pendulum_metric_dotplot.py \
+  --rollouts results/spherical_pendulum/rollouts.csv --output-dir tmp/check/figure4
+```
+
+To evaluate the checkpoints and plot the new results, run both commands below.
 
 ```bash
 python scripts/evaluate_spherical_pendulum_meridian.py \
