@@ -245,7 +245,7 @@ def main() -> None:
     parser.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2, 3, 4])
     parser.add_argument("--max_ics", type=int, default=None)
     parser.add_argument("--max_steps", type=int, default=None)
-    parser.add_argument("--output_stem", default="double_pendulum_survival")
+    parser.add_argument("--output_stem", default="double_pendulum_time_curves_review_20261204")
     parser.add_argument(
         "--corrections", type=int, help="Override the saved implicit correction cap for evaluation only"
     )

@@ -353,7 +353,7 @@ def main() -> None:
         "--inputs",
         nargs="+",
         type=Path,
-        help="Evaluation JSON summaries. By default use the published Figure 4 rollouts.",
+        help="Evaluation JSON summaries. Prefer the meridian evaluation, then the published Figure 4 rollouts.",
     )
     parser.add_argument(
         "--output-dir",
@@ -362,10 +362,14 @@ def main() -> None:
     )
     parser.add_argument(
         "--stem",
-        default="spherical_pendulum_metric_dotplot",
+        default="spherical_pendulum_metric_dotplot_review_20261204",
     )
     args = parser.parse_args()
 
+    if args.inputs is None:
+        summary = RESULTS / "spherical_pendulum_meridian_review_20261204.json"
+        if summary.is_file():
+            args.inputs = [summary]
     rows = merged_summary(args.inputs) if args.inputs else figure4_summary()
     for output in render(rows, args.output_dir, args.stem):
         print(f"Wrote {output}")

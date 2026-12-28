@@ -46,7 +46,7 @@ COLORS = {
 
 
 EVENT_DEFINITION = {
-    "name": "fput_departure_return_v1",
+    "name": "uploaded_warmup_v1",
     "leave_threshold": 0.8,
     "return_threshold": 0.9,
     "start_rule": "max(10, floor(0.05 * number_of_stored_states))",
@@ -123,12 +123,12 @@ def legacy_first_recurrence_time(mode1_energy, dt):
 
 def first_recurrence_time(mode1_energy, dt, leave_threshold=0.8, return_threshold=0.9):
     n = len(mode1_energy)
-    if n < 3 or not np.isfinite(mode1_energy).all():
+    if n < 3:
         return None
     e0 = float(mode1_energy[0])
     if e0 <= 0.0:
         return None
-    start = max(EVENT_DEFINITION["warmup_min_samples"], int(EVENT_DEFINITION["warmup_fraction"] * n))
+    start = max(10, int(0.05 * n))
     left_idx = None
     for idx in range(start, n):
         if float(mode1_energy[idx]) < leave_threshold * e0:
@@ -141,7 +141,6 @@ def first_recurrence_time(mode1_energy, dt, leave_threshold=0.8, return_threshol
             if float(mode1_energy[idx]) >= return_threshold * e0:
                 return idx * dt
     return None
-
 
 def evaluate_trajectory(bench, model, traj, device):
     dt = bench.SYSTEM_DT["fput"]
@@ -177,17 +176,11 @@ def evaluate_trajectory(bench, model, traj, device):
     gt_full_spec /= max(gt_full_spec.sum(), 1e-12)
     pred_full_spec /= max(pred_full_spec.sum(), 1e-12)
 
-    if not np.isfinite(gt_mode1).all() or gt_mode1[0] <= 0:
-        raise ValueError("Reference mode-1 energy must be finite and initially positive")
     gt_trec = first_recurrence_time(gt_mode1, dt)
     pred_trec = first_recurrence_time(pred_mode1, dt)
     legacy_defined = len(gt_mode1) > max(10, int(0.05 * len(gt_mode1)))
     gt_legacy = legacy_first_recurrence_time(gt_mode1, dt) if legacy_defined else None
-    pred_legacy = (
-        legacy_first_recurrence_time(pred_mode1, dt)
-        if legacy_defined and np.isfinite(pred_mode1).all()
-        else None
-    )
+    pred_legacy = legacy_first_recurrence_time(pred_mode1, dt) if legacy_defined else None
 
     rec_err = None
     if gt_trec is not None and pred_trec is not None:
@@ -199,9 +192,7 @@ def evaluate_trajectory(bench, model, traj, device):
         "recurrence_start_index": max(10, int(0.05 * len(traj))),
         "prediction_status": "complete_finite" if bool(np.isfinite(pred_np).all()) else "invalid_nonfinite",
         "gt_recurrence_status": "detected" if gt_trec is not None else "not_detected_cause_not_resolved",
-        "pred_recurrence_status": ("detected" if pred_trec is not None else "not_detected_cause_not_resolved")
-        if bool(np.isfinite(pred_mode1).all())
-        else "invalid_nonfinite_series",
+        "pred_recurrence_status": ("detected" if pred_trec is not None else "not_detected_cause_not_resolved") if bool(np.isfinite(pred_mode1).all()) else "invalid_series_uploaded_detector_unfiltered",
         "mse": float(np.mean((pred_np - gt_np) ** 2)),
         "max_energy_drift": float(np.max(np.abs((pred_energy - e0) / (e0 + 1e-12)))),
         "mode1_energy_rmse": float(np.sqrt(np.mean((pred_mode1 - gt_mode1) ** 2))),
@@ -210,14 +201,11 @@ def evaluate_trajectory(bench, model, traj, device):
         "pred_recurrence_detected": bool(pred_trec is not None),
         "gt_recurrence_time": float(gt_trec) if gt_trec is not None else None,
         "pred_recurrence_time": float(pred_trec) if pred_trec is not None else None,
-        "legacy_peak_time_rel_error": float(abs(pred_legacy - gt_legacy) / max(abs(gt_legacy), dt))
-        if gt_legacy is not None and pred_legacy is not None
-        else None,
+        "legacy_peak_time_rel_error": float(abs(pred_legacy - gt_legacy) / max(abs(gt_legacy), dt)) if gt_legacy is not None and pred_legacy is not None else None,
         "modal_spectrum_l1": float(np.sum(np.abs(pred_spec - gt_spec))),
         "full_modal_spectrum_l1": float(np.sum(np.abs(pred_full_spec - gt_full_spec))),
         "eval_seconds": elapsed,
     }
-
 
 def summarise(rows):
     grouped = defaultdict(list)
@@ -292,7 +280,7 @@ def write_outputs(raw_rows, summary_rows, output_stem, argv, source_metadata=Non
     }
     out_json.write_text(json.dumps(json_finite(payload), indent=2, allow_nan=False) + "\n", encoding="utf-8")
     lines = [
-        "# FPUT Evaluation — fput_departure_return_v1",
+        "# FPUT Evaluation — uploaded_warmup_v1",
         "",
         "| Model | Seeds | ICs/seed | Pairs | Events (gt/pred/both) | Rollout MSE | Energy Drift | Mode-1 RMSE | First Recurrence RelErr | Modal Spectrum L1 (first 4) | Eval time / seed (s) |",
         "| :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
@@ -338,7 +326,7 @@ def plot_summary(summary_rows, output_stem):
         ("mse", "Rollout MSE"),
         ("max_energy_drift", "Energy drift"),
         ("mode1_energy_rmse", "Mode-1 energy RMSE"),
-        ("first_recurrence_rel_error", "Paired return-time error"),
+        ("first_recurrence_rel_error", "Uploaded warmup event-time error"),
     ]
     row_map = {row["model"]: row for row in summary_rows}
     order = [m for m in ("gscd", "hnn", "node", "gsympnet") if m in row_map]
@@ -387,7 +375,7 @@ def main():
     parser.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2])
     parser.add_argument("--device", default="cpu")
     parser.add_argument("--test_path", default="data/fput/test_recurrence.pt")
-    parser.add_argument("--output_stem", default="fput_event_diagnostics")
+    parser.add_argument("--output_stem", default="review_20261204_fput_uploaded_warmup_v1")
     args = parser.parse_args()
     args.output_stem = evaluation_stem(args.output_stem)
     if len(set(args.seeds)) != len(args.seeds) or len(set(args.models)) != len(args.models):

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import sys
@@ -16,12 +17,10 @@ SRC = REPO / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from model import GSCD_Integrator, make_J
-from run_final_benchmarks import json_finite, sha256_file as sha256
+from model import GSCD_Integrator as GSC_HNN, make_J
 from train import DTYPE, SYSTEM_DIM, SYSTEM_DT, build_model
 
 SYSTEMS = ("double_pendulum", "spherical_pendulum")
-
 
 def torch_load(path: Path, map_location):
     try:
@@ -29,6 +28,12 @@ def torch_load(path: Path, map_location):
     except TypeError:
         return torch.load(path, map_location=map_location)
 
+def sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
 
 def resolve_checkpoint(system: str) -> Path:
     candidates = [
@@ -39,11 +44,11 @@ def resolve_checkpoint(system: str) -> Path:
         if path.exists():
             return path
     raise FileNotFoundError(
-        f"No GSC-HNN checkpoint found for {system}; tried " + ", ".join(str(p) for p in candidates)
+        f"No GSC-HNN checkpoint found for {system}; tried "
+        + ", ".join(str(p) for p in candidates)
     )
 
-
-def load_gscd(system: str, checkpoint: Path, device: torch.device, max_iters: int, tol: float):
+def load_gsc_hnn(system: str, checkpoint: Path, device: torch.device, max_iters: int, tol: float):
     payload = torch_load(checkpoint, map_location=device)
     args = payload.get("args", {})
     dim = SYSTEM_DIM[system]
@@ -57,13 +62,19 @@ def load_gscd(system: str, checkpoint: Path, device: torch.device, max_iters: in
         sparsity=args.get("sparsity", "dense"),
         separable=not bool(args.get("non_separable", True)),
     ).to(device=device, dtype=DTYPE)
-    if not isinstance(model, GSCD_Integrator):
-        raise TypeError(f"Expected GSCD_Integrator for {system}, got {type(model).__name__}")
+    if not isinstance(model, GSC_HNN):
+        raise TypeError(f"Expected GSC_HNN for {system}, got {type(model).__name__}")
     model.load_state_dict(payload["model_state"])
     model.eval().requires_grad_(False)
-    model.nonlin_part.implicit_max_iters = int(max_iters)
+    # V3 counts the first update from v = u. The released model performs
+    # that Euler prediction before its loop and counts only corrections.
+    if max_iters < 1:
+        raise ValueError("V3 requires at least one Picard update")
+    model.nonlin_part.implicit_max_iters = int(max_iters) - 1
     model.nonlin_part.implicit_tol = float(tol)
     return model, payload
+
+load_gscd = load_gsc_hnn
 
 
 def sample_states(system: str, samples: int, device: torch.device) -> torch.Tensor:
@@ -77,7 +88,6 @@ def sample_states(system: str, samples: int, device: torch.device) -> torch.Tens
     idx = torch.linspace(0, flat.shape[0] - 1, samples, device=device).round().long()
     return flat.index_select(0, idx)
 
-
 def hamiltonian_field(nonlin, x: torch.Tensor, J: torch.Tensor) -> torch.Tensor:
     with torch.enable_grad():
         xt = x.detach().clone().requires_grad_(True)
@@ -85,22 +95,14 @@ def hamiltonian_field(nonlin, x: torch.Tensor, J: torch.Tensor) -> torch.Tensor:
         grad = torch.autograd.grad(H, xt, create_graph=False)[0]
     return grad @ J.T
 
-
 def residual_stage_audit(
-    model: GSCD_Integrator, states: torch.Tensor, dt: float
+    model: GSC_HNN, states: torch.Tensor, dt: float
 ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    """Run the deployed predictor and count only subsequent midpoint corrections."""
+    J = make_J(model.n_dof, device=states.device, dtype=states.dtype)
     u = model.linear_part(states, dt / 2.0)
-    _, rho, counts, done = picard_stage(
-        model, u, dt, model.nonlin_part.implicit_max_iters, model.nonlin_part.implicit_tol
-    )
-    return rho, counts, done
-
-
-def picard_stage(model, u, dt, max_iters, tol):
-    """Return the stage, normalized residual, correction counts and increment flags."""
-    J = make_J(model.n_dof, device=u.device, dtype=u.dtype)
-    v = u + dt * hamiltonian_field(model.nonlin_part, u, J)
+    v = u
+    max_iters = 1 + int(model.nonlin_part.implicit_max_iters)
+    tol = float(model.nonlin_part.implicit_tol)
     done = torch.zeros(u.shape[0], dtype=torch.bool, device=u.device)
     counts = torch.zeros(u.shape[0], dtype=torch.long, device=u.device)
 
@@ -117,27 +119,25 @@ def picard_stage(model, u, dt, max_iters, tol):
 
     midpoint = (u + v) / 2.0
     F = v - u - dt * hamiltonian_field(model.nonlin_part, midpoint, J)
-    rho = torch.linalg.norm(F, dim=-1) / (1.0 + torch.linalg.norm(u, dim=-1) + torch.linalg.norm(v, dim=-1))
-    return v.detach(), rho.detach(), counts.detach(), done.detach()
+    rho = torch.linalg.norm(F, dim=-1) / (
+        1.0 + torch.linalg.norm(u, dim=-1) + torch.linalg.norm(v, dim=-1)
+    )
+    return rho.detach(), counts.detach(), done.detach()
 
-
-def differentiable_field(nonlin, x: torch.Tensor, J: torch.Tensor, create_graph: bool = True) -> torch.Tensor:
-    # Newton and Jacobian replay need the dependence on the midpoint input.
+def differentiable_field(nonlin, x: torch.Tensor, J: torch.Tensor) -> torch.Tensor:
     xt = x if x.requires_grad else x.detach().clone().requires_grad_(True)
     H = nonlin.hamiltonian(xt.unsqueeze(0)).sum()
-    grad = torch.autograd.grad(H, xt, create_graph=create_graph)[0]
+    grad = torch.autograd.grad(H, xt, create_graph=True)[0]
     return grad @ J.T
-
 
 def residual_stage_with_graph(
     nonlin, u: torch.Tensor, dt: float, J: torch.Tensor, max_iters: int
 ) -> torch.Tensor:
-    v = u + dt * differentiable_field(nonlin, u, J)
+    v = u
     for _ in range(max_iters):
         mid = (u + v) / 2.0
         v = u + dt * differentiable_field(nonlin, mid, J)
     return v
-
 
 def _jacobian_rows(y: torch.Tensor, x: torch.Tensor, dim: int) -> torch.Tensor:
     rows = []
@@ -145,12 +145,8 @@ def _jacobian_rows(y: torch.Tensor, x: torch.Tensor, dim: int) -> torch.Tensor:
         rows.append(torch.autograd.grad(y[i], x, retain_graph=True)[0])
     return torch.stack(rows, dim=0)
 
-
 def residual_jacobian_audit(
-    model: GSCD_Integrator,
-    states: torch.Tensor,
-    dt: float,
-    max_iters: int,
+    model: GSC_HNN, states: torch.Tensor, dt: float, max_iters: int,
     active_counts: torch.Tensor | None = None,
 ) -> Dict[str, object]:
     if states.shape[0] == 0:
@@ -208,17 +204,11 @@ def residual_jacobian_audit(
                 "symplectic_defect_norm": defect,
                 "rhs_norm": rhs_norm,
                 "residual_jacobian_norm": rj_norm,
-                "replay_to_deployed_full_step_gap": float(
-                    torch.linalg.norm(replay_full - deployed_single).item()
-                ),
-                "batch_to_single_full_step_gap": float(
-                    torch.linalg.norm(deployed_batch[idx] - deployed_single).item()
-                ),
+                "replay_to_deployed_full_step_gap": float(torch.linalg.norm(replay_full - deployed_single).item()),
+                "batch_to_single_full_step_gap": float(torch.linalg.norm(deployed_batch[idx] - deployed_single).item()),
             }
         )
     return {
-        "scope": "residual stage, fixed correction count at each sample",
-        "matrix_norm": "Frobenius",
         "iteration_cap": int(max_iters),
         "samples": int(states.shape[0]),
         "max_identity_gap": float(max(s["identity_gap"] for s in per_state)),
@@ -227,27 +217,19 @@ def residual_jacobian_audit(
         "max_symplectic_defect_norm": float(max(s["symplectic_defect_norm"] for s in per_state)),
         "max_residual_jacobian_norm": float(max(s["residual_jacobian_norm"] for s in per_state)),
         "max_residual_norm": float(max(s["residual_norm"] for s in per_state)),
-        "max_replay_to_deployed_full_step_gap": float(
-            max(s["replay_to_deployed_full_step_gap"] for s in per_state)
-        ),
-        "max_batch_to_single_full_step_gap": float(
-            max(s["batch_to_single_full_step_gap"] for s in per_state)
-        ),
+        "max_replay_to_deployed_full_step_gap": float(max(s["replay_to_deployed_full_step_gap"] for s in per_state)),
+        "max_batch_to_single_full_step_gap": float(max(s["batch_to_single_full_step_gap"] for s in per_state)),
         "per_state": per_state,
     }
 
-
-def one_step(model: GSCD_Integrator, u: torch.Tensor, dt: float) -> torch.Tensor:
-    if not hasattr(model, "step"):
-        return model(u, dt)
+def one_step(model: GSC_HNN, u: torch.Tensor, dt: float) -> torch.Tensor:
     if u.ndim == 1:
         u_batch = u.unsqueeze(0)
         return model.step(u_batch, dt).squeeze(0)
     return model.step(u, dt)
 
-
 def finite_difference_jvp(
-    model: GSCD_Integrator, u: torch.Tensor, dt: float, direction: torch.Tensor, eps: float
+    model: GSC_HNN, u: torch.Tensor, dt: float, direction: torch.Tensor, eps: float
 ) -> torch.Tensor:
     norm_d = torch.linalg.norm(direction).clamp_min(1e-30)
     step = eps * (1.0 + torch.linalg.norm(u)) / norm_d
@@ -255,9 +237,8 @@ def finite_difference_jvp(
         2.0 * step
     )
 
-
 def symplectic_and_fb_audit(
-    model: GSCD_Integrator,
+    model: GSC_HNN,
     states: torch.Tensor,
     dt: float,
     pairs: int,
@@ -290,12 +271,10 @@ def symplectic_and_fb_audit(
 
     return torch.stack(eps_omega), torch.stack(eps_fb)
 
-
 def fmt(x: float) -> str:
     if not math.isfinite(x):
         return "--"
     return f"{x:.3e}"
-
 
 def fmt_tex(x: float) -> str:
     if not math.isfinite(x):
@@ -306,7 +285,6 @@ def fmt_tex(x: float) -> str:
     mantissa = x / (10.0**exponent)
     return f"${mantissa:.3f}\\times 10^{{{exponent}}}$"
 
-
 def summarize(values: torch.Tensor) -> Dict[str, float]:
     arr = values.detach().cpu().numpy().astype(float)
     return {
@@ -315,7 +293,6 @@ def summarize(values: torch.Tensor) -> Dict[str, float]:
         "median": float(np.median(arr)),
         "mean": float(np.mean(arr)),
     }
-
 
 def audit_system(
     system: str,
@@ -326,24 +303,23 @@ def audit_system(
     seed: int,
     max_iters: int,
     tol: float,
-    jacobian_samples: int = 16,
+    jacobian_samples: int,
 ) -> Dict[str, object]:
     checkpoint = resolve_checkpoint(system)
-    model, payload = load_gscd(system, checkpoint, device, max_iters=max_iters, tol=tol)
+    model, payload = load_gsc_hnn(system, checkpoint, device, max_iters=max_iters, tol=tol)
     states = sample_states(system, samples, device)
     dt = float(SYSTEM_DT[system])
     start = time.time()
     rho, counts, converged = residual_stage_audit(model, states, dt)
-    eps_omega, eps_fb = symplectic_and_fb_audit(model, states, dt, pairs=pairs, fd_eps=fd_eps, seed=seed)
+    eps_omega, eps_fb = symplectic_and_fb_audit(
+        model, states, dt, pairs=pairs, fd_eps=fd_eps, seed=seed
+    )
     jac_count = min(int(jacobian_samples), states.shape[0])
     if jac_count < 1:
         raise ValueError("jacobian_samples must be positive.")
     jac_indices = torch.linspace(0, states.shape[0] - 1, jac_count, device=states.device).round().long()
     residual_jac = residual_jacobian_audit(
-        model,
-        states.index_select(0, jac_indices),
-        dt,
-        max_iters=max_iters,
+        model, states.index_select(0, jac_indices), dt, max_iters=max_iters,
         active_counts=counts.index_select(0, jac_indices),
     )
     residual_jac["sample_indices_in_main_audit"] = jac_indices.detach().cpu().tolist()
@@ -356,8 +332,6 @@ def audit_system(
         "checkpoint": checkpoint.relative_to(REPO).as_posix(),
         "checkpoint_sha256": sha256(checkpoint),
         "checkpoint_epoch": int(payload.get("epoch", -1)),
-        "training_solver_default_if_unsaved": {"implicit_max_iters": 5, "implicit_tol": 1e-6},
-        "evaluation_role": "fixed-checkpoint audit without retraining",
         "checkpoint_training_seed": payload.get("args", {}).get("seed"),
         "checkpoint_val_loss": float(payload.get("val_loss", float("nan"))),
         "checkpoint_saved_implicit_max_iters": payload.get("args", {}).get("implicit_max_iters"),
@@ -374,7 +348,6 @@ def audit_system(
         "median_rho_F": summarize(rho)["median"],
         "cap_reached_count": int((counts >= max_iters).sum().item()),
         "cap_exhausted_unconverged_count": int(((counts >= max_iters) & ~converged).sum().item()),
-        "converged_count_definition": "absolute increment < tolerance",
         "converged_count": int(converged.sum().item()),
         "median_iterations": float(np.median(count_arr)),
         "max_iterations": int(np.max(count_arr)),
@@ -385,7 +358,6 @@ def audit_system(
         "residual_jacobian_audit": residual_jac,
         "elapsed_seconds": float(elapsed),
     }
-
 
 def write_markdown(rows: Iterable[Dict[str, object]], path: Path) -> None:
     labels = {
@@ -453,7 +425,6 @@ def write_markdown(rows: Iterable[Dict[str, object]], path: Path) -> None:
     )
     path.write_text("\n".join(lines), encoding="utf-8")
 
-
 def write_latex(rows: Iterable[Dict[str, object]], path: Path) -> None:
     labels = {
         "double_pendulum": "Double pendulum",
@@ -491,17 +462,11 @@ def write_latex(rows: Iterable[Dict[str, object]], path: Path) -> None:
         lines.append(
             "\\addlinespace\n"
             "\\multicolumn{5}{l}{\\footnotesize Stage identity: active-count replay, Frobenius norms.} \\\\\n"
-            "\\multicolumn{5}{l}{\\footnotesize gap~"
-            + gap
-            + ", defect~"
-            + defect
-            + ", $\\|D\\mathfrak r_h\\|_F$~"
-            + rjnorm
-            + ".} \\\\"
+            "\\multicolumn{5}{l}{\\footnotesize gap~" + gap
+            + ", defect~" + defect + ", $\\|D\\mathfrak r_h\\|_F$~" + rjnorm + ".} \\\\"
         )
     lines.extend(["\\bottomrule", "\\end{tabular}", "\\end{table}", ""])
     path.write_text("\n".join(lines), encoding="utf-8")
-
 
 def main() -> None:
     parser = argparse.ArgumentParser()
@@ -510,19 +475,17 @@ def main() -> None:
     parser.add_argument("--pairs", type=int, default=8)
     parser.add_argument("--fd-eps", type=float, default=1e-5)
     parser.add_argument("--seed", type=int, default=20260501)
-    parser.add_argument("--max-iters", type=int, default=5)
+    parser.add_argument("--max-iters", type=int, default=5, help="Total V3 Picard updates including the Euler predictor")
     parser.add_argument("--tol", type=float, default=1e-6)
     parser.add_argument("--jacobian-samples", type=int, default=16)
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--out-json", default=str(REPO / "results" / "finite_solve_symplecticity_audit.json"))
     parser.add_argument("--out-md", default=str(REPO / "results" / "finite_solve_symplecticity_audit.md"))
-    parser.add_argument("--out-tex", default=str(REPO / "results" / "finite_solve_audit_table.tex"))
+    parser.add_argument("--out-tex", default=str(REPO / "results" / "finite_solve_audit_table_v3.tex"))
     args = parser.parse_args()
     if min(args.samples, args.pairs, args.max_iters, args.jacobian_samples) < 1:
         parser.error("samples, pairs, max-iters, and jacobian-samples must all be positive")
 
-    if not all(math.isfinite(v) and v > 0 for v in (args.fd_eps, args.tol)):
-        parser.error("fd-eps and tol must be finite and positive")
     device = torch.device(args.device)
     rows = []
     for system in args.systems:
@@ -543,13 +506,8 @@ def main() -> None:
 
     payload = {
         "generated_by": "scripts/audit_finite_solve_symplecticity.py",
-        "evaluation_schema": "finite_solve_jacobian_euler_predictor",
-        "fixed_point_initial_guess": "explicit Euler predictor",
-        "map_defect_normalization": "none",
-        "primary_training_solver_default": {"implicit_max_iters": 5, "implicit_tol": 1e-6},
-        "audit_is_retraining": False,
-        "fixed_point_stopping": "per-state absolute Euclidean increment < tolerance",
-        "fixed_point_iteration_count": "corrections after predictor",
+        "evaluation_schema": "gsc_hnn_residual_audit_v3_20261204",
+        "fixed_point_iteration_count": "total Picard updates starting from v = u, including the Euler predictor",
         "script_sha256": sha256(Path(__file__)),
         "generated_at_unix": time.time(),
         "device": str(device),
@@ -561,13 +519,12 @@ def main() -> None:
     out_json.parent.mkdir(parents=True, exist_ok=True)
     out_md.parent.mkdir(parents=True, exist_ok=True)
     out_tex.parent.mkdir(parents=True, exist_ok=True)
-    out_json.write_text(json.dumps(json_finite(payload), indent=2, allow_nan=False), encoding="utf-8")
+    out_json.write_text(json.dumps(payload, indent=2), encoding="utf-8")
     write_markdown(rows, out_md)
     write_latex(rows, out_tex)
     print(f"[audit] wrote {out_json}")
     print(f"[audit] wrote {out_md}")
     print(f"[audit] wrote {out_tex}")
-
 
 if __name__ == "__main__":
     main()

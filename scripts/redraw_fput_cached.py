@@ -489,7 +489,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--input", type=Path, default=RESULTS / "gsympnet_fput_recurrence_5seed.json")
     parser.add_argument("--output-dir", "--output_dir", type=Path, default=RESULTS / "figures" / "fput")
-    parser.add_argument("--stem", default="fput_cached_diagnostics")
+    parser.add_argument("--stem", default="review_20261204_fput_cached")
     args = parser.parse_args()
     result = audit_and_redraw(args.input, args.output_dir, stem=args.stem)
     for warning in result["warnings"]:

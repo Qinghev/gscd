@@ -102,8 +102,8 @@
     {
       "path": "scripts/evaluate_fput_recurrence.py",
       "status": "present",
-      "bytes": 19457,
-      "sha256": "1f4008dd1497e463008322036d1cc98c30c677cd6022f3d7a710c666404c5411"
+      "bytes": 19133,
+      "sha256": "3e9ddbad08f8aae205a35cac5fa03153249d99156f0b43ed9fab16a9032393cc"
     },
     {
       "path": "scripts/evaluate_multi_ic.py",
@@ -126,14 +126,14 @@
     {
       "path": "scripts/evaluate_double_pendulum_time_curves.py",
       "status": "present",
-      "bytes": 12240,
-      "sha256": "7292496f98ef8aa77e3c94756aa4f82509d0eb8aa11a95370fc509a3b18438f7"
+      "bytes": 12259,
+      "sha256": "d94503fe8fa29c7e24f75fd2cbb703ca28c7a517bd8d52fa21fdf407bec48a7f"
     },
     {
       "path": "scripts/evaluate_spherical_pendulum_meridian.py",
       "status": "present",
-      "bytes": 22370,
-      "sha256": "6f5403b93f238619ff509f2ac70f8a6d338b7d8b84c08fb8763883ee106c90fd"
+      "bytes": 22386,
+      "sha256": "b7e1f7591f6cfc4b3776da8f636b04c4b15645a66c20264901a0923d9c036d54"
     },
     {
       "path": "scripts/run_multiseed_study.py",
@@ -144,14 +144,14 @@
     {
       "path": "scripts/audit_finite_solve_symplecticity.py",
       "status": "present",
-      "bytes": 24317,
-      "sha256": "0d82521604ee40fae98d8750e3ba3722ac83ed072c18152d55ebb3524c9e645a"
+      "bytes": 23222,
+      "sha256": "36a48bdb082b94221e3191ea4a401ca1505a6a0bb488727dc2c9accb5d80f59c"
     },
     {
       "path": "scripts/compare_nonseparable_solve_controls.py",
       "status": "present",
-      "bytes": 13377,
-      "sha256": "9649277098c7b40d403ba1bcc986d866b393d6b1bc4b17eafa700789202079a4"
+      "bytes": 14967,
+      "sha256": "6c91d082eee6d3ba977b161993b84174441399be614caf3688f956bb017faf35"
     },
     {
       "path": "scripts/evaluate_phi4_time_curves.py",
@@ -204,20 +204,56 @@
     {
       "path": "scripts/plot_spherical_pendulum_metric_dotplot.py",
       "status": "present",
-      "bytes": 14985,
-      "sha256": "9b42a9514ec4f61301192dd948b0bfbd0a987292416025815fe796ad97c53a99"
+      "bytes": 15196,
+      "sha256": "d101b33594764ace7ef91bc2e90e712b777f4d453dada44ae3c33ed2e0f3e10c"
     },
     {
       "path": "scripts/redraw_fput_cached.py",
       "status": "present",
-      "bytes": 27718,
-      "sha256": "973c4e2d6bf0c08e253311e066c4ad098dfb0471112f0ac165a2cf769e92e075"
+      "bytes": 27722,
+      "sha256": "5e3c797e9b95c42f42365c092fa48b90b1f857a86bdae5cc8d47c110819cc564"
     },
     {
       "path": "tests/test_metrics.py",
       "status": "present",
       "bytes": 4563,
       "sha256": "58105c6b95e258a53d9452b97a75c6389016a3c59ef35b977068f27d8dd05114"
+    },
+    {
+      "path": "scripts/M1_audit.py",
+      "status": "present",
+      "bytes": 9741,
+      "sha256": "bc87163c57240dfa0840bd6f6e16897f1454a157d92fbcecec8abe54a55e0a29"
+    },
+    {
+      "path": "scripts/compare.py",
+      "status": "present",
+      "bytes": 6631,
+      "sha256": "3d9e6061e310c3e990ed702d554d7f5890464e74babd8b914ea632bedd5e227b"
+    },
+    {
+      "path": "scripts/double_check.py",
+      "status": "present",
+      "bytes": 2313,
+      "sha256": "b4830196844c99b9067def517f37f11c6a422c0dacb8affa298ba5902d407551"
+    },
+    {
+      "path": "scripts/plot_figure4.py",
+      "status": "present",
+      "bytes": 5982,
+      "sha256": "d1ada919b199255b09b303cb9e883da878a4b66a4585ca537d88604d0866342b"
+    },
+    {
+      "path": "scripts/plot_fput_recurrence_profile.py",
+      "status": "present",
+      "bytes": 151,
+      "sha256": "0724e02a41b670d777feb900f655e1d4d1b6907509520541f59046045cf14195"
+    },
+    {
+      "path": "scripts/sphere_energy.py",
+      "status": "present",
+      "bytes": 7798,
+      "sha256": "2d4bb8226da7947bd8661f0b3fa95da528c36b447277661bf5417ed982d03eea"
     }
   ],
   "data": [
@@ -4043,6 +4079,6 @@
       }
     }
   ],
-  "code_generated_at": "2026-12-28T08:56:47+00:00",
-  "code_revision_note": "Consolidate solver and trajectory diagnostics, plotting and regression tests. Archived data and checkpoint records are unchanged."
+  "code_generated_at": "2026-12-28T09:18:54+00:00",
+  "code_revision_note": "Sync evaluation scripts with the 2026-12-28 package. The supplied V3 result files retain their original generation metadata. Current script hashes are listed under code."
 }

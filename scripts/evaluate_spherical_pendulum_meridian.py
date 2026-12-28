@@ -450,7 +450,7 @@ def main():
         default=["gscd", "gscd_nosplit", "hnn", "hnn_implicit", "hnn_symp", "gsympnet", "node"],
     )
     parser.add_argument("--seeds", nargs="+", type=int, default=[0, 1, 2, 3, 4])
-    parser.add_argument("--output_stem", default="spherical_pendulum_coverage")
+    parser.add_argument("--output_stem", default="spherical_pendulum_meridian_review_20261204")
     parser.add_argument(
         "--corrections", type=int, help="Override the saved implicit correction cap for evaluation only"
     )
