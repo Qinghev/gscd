@@ -14,6 +14,8 @@ import matplotlib.pyplot as plt
 from matplotlib.lines import Line2D
 import numpy as np
 
+REPO = Path(__file__).resolve().parents[1]
+RESULTS = REPO / "results"
 SCHEMA = "fput_cached_audit_20261204_v1"
 MODEL_ORDER = ("gscd", "hnn", "node", "gsympnet")
 LABELS = {"gscd": "GSC-HNN", "hnn": "HNN", "node": "NODE", "gsympnet": "G-SympNet"}
@@ -459,10 +461,10 @@ def audit_and_redraw(input_path: Path, output_dir: Path, *, stem=None) -> dict:
     source = input_path.read_bytes()
     payload = json.loads(source)
     audit = audit_payload(payload)
-    audit.update({"source_path": str(input_path), "source_sha256": hashlib.sha256(source).hexdigest(),
+    audit.update({"source_path": input_path.relative_to(REPO).as_posix() if input_path.is_relative_to(REPO) else input_path.name, "source_sha256": hashlib.sha256(source).hexdigest(),
                   "tool_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
                   "source_command": payload.get("command")})
-    stem = stem or f"review_20261204_{input_path.stem}"
+    stem = stem or f"{input_path.stem}_diagnostics"
     if Path(stem).name != stem or not stem:
         raise ValueError("stem must be a filename stem without directories")
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -477,16 +479,17 @@ def audit_and_redraw(input_path: Path, output_dir: Path, *, stem=None) -> dict:
             outputs.extend(plot_group(audit, family, output_dir, stem, raw=True))
     out_json = output_dir / f"{stem}_audit.json"
     outputs.append(str(out_json))
-    audit["outputs"] = outputs
+    audit["outputs"] = [Path(p).name for p in outputs]
     out_json.write_text(json.dumps(json_safe(audit), indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
+    audit["outputs"] = outputs
     return audit
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--input", type=Path, required=True)
-    parser.add_argument("--output-dir", "--output_dir", type=Path, required=True)
-    parser.add_argument("--stem", default=None)
+    parser.add_argument("--input", type=Path, default=RESULTS / "gsympnet_fput_recurrence_5seed.json")
+    parser.add_argument("--output-dir", "--output_dir", type=Path, default=RESULTS / "figures" / "fput")
+    parser.add_argument("--stem", default="fput_cached_diagnostics")
     args = parser.parse_args()
     result = audit_and_redraw(args.input, args.output_dir, stem=args.stem)
     for warning in result["warnings"]:

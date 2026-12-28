@@ -128,6 +128,79 @@ def _checkpoint_model_name(path: Path, checkpoint: Dict[str, Any]) -> str:
     return path.parent.name
 
 
+def finite_number(value):
+    return value is not None and bool(np.isfinite(value))
+
+
+def json_finite(value):
+    if isinstance(value, dict):
+        return {key: json_finite(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [json_finite(item) for item in value]
+    if isinstance(value, (float, np.floating)):
+        return float(value) if np.isfinite(value) else None
+    if isinstance(value, np.integer):
+        return int(value)
+    if isinstance(value, np.bool_):
+        return bool(value)
+    return value
+
+
+def sha256_file(path):
+    import hashlib
+    digest = hashlib.sha256()
+    with Path(path).open("rb") as handle:
+        for block in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def evaluation_command(argv):
+    """Keep repository paths portable in result metadata."""
+    command = ["scripts/" + Path(argv[0]).name]
+    for arg in argv[1:]:
+        path = Path(arg)
+        if path.is_absolute():
+            arg = path.relative_to(REPO).as_posix() if path.is_relative_to(REPO) else path.name
+        command.append(arg)
+    return command
+
+
+def evaluation_stem(stem):
+    """Keep archived five-seed results intact when replaying published commands."""
+    if not stem or Path(stem).name != stem or stem in (".", ".."):
+        raise ValueError("Expected a filename stem without directories")
+    if stem.lower().endswith("_5seed") and (REPO / "results" / f"{stem}.json").exists():
+        print(f"Preserving archived {stem}.json, writing {stem}_rerun instead.", file=sys.stderr)
+        return stem + "_rerun"
+    return stem
+
+
+def load_evaluation_model(ckpt_path, device, dim, corrections=None):
+    """Reconstruct a saved model for evaluation without changing its weights."""
+    if corrections is not None and corrections < 1:
+        raise ValueError("corrections must be positive")
+    ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
+    saved = ckpt.get("args", {}) or {}
+    if not isinstance(saved, dict):
+        saved = vars(saved)
+    ckpt = dict(ckpt, args=saved)
+    model_name = _checkpoint_model_name(ckpt_path, ckpt)
+    config = {
+        "model": model_name,
+        "hidden": saved.get("hidden", 128),
+        "sparsity": saved.get("sparsity", "dense"),
+        "separable": infer_separable(ckpt, dim),
+        "implicit_max_iters": saved.get("implicit_max_iters", 5) if corrections is None else corrections,
+        "implicit_tol": saved.get("implicit_tol", 1e-6),
+    }
+    model = build_model(model_name, dim, **{k: v for k, v in config.items() if k != "model"}).to(device)
+    model.load_state_dict(ckpt["model_state"])
+    model.eval()
+    model._evaluation_configuration = config
+    return model, ckpt, model_name
+
+
 PERIODIC_STATE_INDICES = {
     "double_pendulum": (0, 1),
     "spherical_pendulum": (1,),
@@ -255,6 +328,12 @@ __all__ = [
     "build_model",
     "energy_fn",
     "evaluate_checkpoint",
+    "evaluation_command",
+    "evaluation_stem",
+    "finite_number",
+    "json_finite",
+    "load_evaluation_model",
+    "sha256_file",
     "format_value",
     "infer_separable",
     "PERIODIC_STATE_INDICES",

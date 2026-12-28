@@ -8,19 +8,18 @@ import time
 from pathlib import Path
 from typing import Callable, Dict, List, Tuple
 
-import numpy as np
 import torch
-
 
 REPO = Path(__file__).resolve().parents[1]
 SRC = REPO / "src"
 if str(SRC) not in sys.path:
     sys.path.insert(0, str(SRC))
 
-from audit_finite_solve_symplecticity import (  # noqa: E402
-    finite_difference_jvp,
+from audit_finite_solve_symplecticity import (
+    picard_stage,
+    symplectic_and_fb_audit,
+    differentiable_field,
     fmt,
-    hamiltonian_field,
     load_gscd,
     resolve_checkpoint,
     sample_states,
@@ -28,23 +27,18 @@ from audit_finite_solve_symplecticity import (  # noqa: E402
     summarize,
     torch_load,
 )
-from model import GSCD_Integrator, make_J  # noqa: E402
-from train import DTYPE, SYSTEM_DT  # noqa: E402
-
+from model import GSCD_Integrator, make_J
+from train import DTYPE, SYSTEM_DT
+from run_final_benchmarks import json_finite, state_difference
 
 SYSTEMS = ("double_pendulum", "spherical_pendulum")
 
 
-def field_with_graph(nonlin, x: torch.Tensor, J: torch.Tensor, create_graph: bool) -> torch.Tensor:
-    xt = x.detach().clone().requires_grad_(True)
-    H = nonlin.hamiltonian(xt.unsqueeze(0)).sum()
-    grad = torch.autograd.grad(H, xt, create_graph=create_graph)[0]
-    return J @ grad
-
-
-def residual_vector(nonlin, u: torch.Tensor, v: torch.Tensor, dt: float, J: torch.Tensor, create_graph: bool) -> torch.Tensor:
+def residual_vector(
+    nonlin, u: torch.Tensor, v: torch.Tensor, dt: float, J: torch.Tensor, create_graph: bool
+) -> torch.Tensor:
     mid = (u + v) / 2.0
-    return v - u - dt * field_with_graph(nonlin, mid, J, create_graph=create_graph)
+    return v - u - dt * differentiable_field(nonlin, mid, J, create_graph=create_graph)
 
 
 def fixed_point_stage(
@@ -54,23 +48,8 @@ def fixed_point_stage(
     max_iters: int,
     tol: float,
 ) -> Tuple[torch.Tensor, int, float]:
-    J = make_J(model.n_dof, device=u.device, dtype=u.dtype)
-    v = u + dt * hamiltonian_field(
-        model.nonlin_part, u.unsqueeze(0), J
-    ).squeeze(0)
-    iters = 0
-    for _ in range(max_iters):
-        mid = (u + v) / 2.0
-        f_mid = hamiltonian_field(model.nonlin_part, mid.unsqueeze(0), J).squeeze(0)
-        v_new = u + dt * f_mid
-        diff = float(torch.linalg.norm(v_new - v).detach().cpu())
-        v = v_new
-        iters += 1
-        if diff < tol:
-            break
-    F = residual_vector(model.nonlin_part, u, v, dt, J, create_graph=False)
-    rho = float((torch.linalg.norm(F) / (1.0 + torch.linalg.norm(u) + torch.linalg.norm(v))).detach().cpu())
-    return v.detach(), iters, rho
+    v, rho, counts, _ = picard_stage(model, u.unsqueeze(0), dt, max_iters, tol)
+    return v[0], int(counts.item()), float(rho.item())
 
 
 def newton_stage(
@@ -106,29 +85,44 @@ def newton_stage(
             delta = torch.linalg.lstsq(A + 1e-12 * eye, -F.detach()).solution
         alpha = 1.0
         base_norm = torch.linalg.norm(F.detach())
-        best_v = v_req.detach()
-        best_norm = base_norm
+        accepted_v = v_req.detach()
+        accepted_norm = base_norm.detach()
+        accepted = False
         for _ls in range(8):
             candidate = v_req.detach() + alpha * delta
             cand_F = residual_vector(model.nonlin_part, u.detach(), candidate, dt, J, create_graph=False)
             cand_norm = torch.linalg.norm(cand_F)
-            if cand_norm <= best_norm:
-                best_v = candidate.detach()
-                best_norm = cand_norm.detach()
+            if bool(torch.isfinite(cand_norm)) and bool(cand_norm < base_norm):
+                accepted_v = candidate.detach()
+                accepted_norm = cand_norm.detach()
+                accepted = True
                 break
             alpha *= 0.5
-        v = best_v
         iters += 1
-        rel_step = torch.linalg.norm(alpha * delta) / (1.0 + torch.linalg.norm(v))
-        if float(best_norm.detach().cpu()) / float((1.0 + torch.linalg.norm(u) + torch.linalg.norm(v)).detach().cpu()) <= tol and float(rel_step.detach().cpu()) <= step_tol:
+        if not accepted:
+            break
+        actual_step = accepted_v - v_req.detach()
+        v = accepted_v
+        rel_step = torch.linalg.norm(actual_step) / (1.0 + torch.linalg.norm(v))
+        if (
+            float(accepted_norm.detach().cpu())
+            / float((1.0 + torch.linalg.norm(u) + torch.linalg.norm(v)).detach().cpu())
+            <= tol
+        ):
             converged = True
             break
+        if float(rel_step.detach().cpu()) <= step_tol:
+            break
     F = residual_vector(model.nonlin_part, u, v, dt, J, create_graph=False)
-    rho = float((torch.linalg.norm(F) / (1.0 + torch.linalg.norm(u) + torch.linalg.norm(v))).detach().cpu())
-    return v.detach(), iters, rho, converged
+    rho = torch.linalg.norm(F) / (1.0 + torch.linalg.norm(u) + torch.linalg.norm(v))
+    if float(rho.detach().cpu()) <= tol:
+        converged = True
+    return v.detach(), iters, float(rho.detach().cpu()), converged
 
 
-def make_step_fn(model: GSCD_Integrator, solver: str, max_iters: int, tol: float) -> Callable[[torch.Tensor, float], torch.Tensor]:
+def make_step_fn(
+    model: GSCD_Integrator, solver: str, max_iters: int, tol: float
+) -> Callable[[torch.Tensor, float], torch.Tensor]:
     def step(u: torch.Tensor, dt: float) -> torch.Tensor:
         scalar = u.ndim == 1
         batch = u.unsqueeze(0) if scalar else u
@@ -156,75 +150,40 @@ def stage_metrics(
     solver: str,
     max_iters: int,
     tol: float,
-) -> Tuple[torch.Tensor, torch.Tensor, int]:
+) -> Tuple[torch.Tensor, torch.Tensor, int, int | None]:
+    if solver == "fixed":
+        half = model.linear_part(states, dt / 2.0)
+        _, rho, counts, done = picard_stage(model, half, dt, max_iters, tol)
+        return rho, counts, int((rho <= tol).sum().item()), int(done.sum().item())
+    if solver != "newton":
+        raise ValueError(solver)
     rhos = []
     counts = []
     converged_count = 0
     for row in states:
         half = model.linear_part(row.unsqueeze(0), dt / 2.0).squeeze(0)
-        if solver == "fixed":
-            _, iters, rho = fixed_point_stage(model, half, dt, max_iters=max_iters, tol=tol)
-            converged_count += int(rho <= max(tol * 10.0, 1e-14))
-        else:
-            _, iters, rho, converged = newton_stage(model, half, dt, max_iters=max_iters, tol=tol, step_tol=tol)
-            converged_count += int(converged)
+        _, iters, rho, converged = newton_stage(model, half, dt, max_iters=max_iters, tol=tol, step_tol=tol)
+        converged_count += int(converged)
         rhos.append(rho)
         counts.append(iters)
     return (
         torch.tensor(rhos, dtype=torch.float64),
         torch.tensor(counts, dtype=torch.float64),
         converged_count,
+        None,
     )
 
 
-def symp_fb_metrics(
+def rollout_mse(
     step_fn: Callable[[torch.Tensor, float], torch.Tensor],
-    dim: int,
-    states: torch.Tensor,
-    dt: float,
-    pairs: int,
-    fd_eps: float,
-    seed: int,
-) -> Tuple[torch.Tensor, torch.Tensor]:
-    J = make_J(dim // 2, device=states.device, dtype=states.dtype)
-    gen = torch.Generator(device=states.device)
-    gen.manual_seed(seed)
-    omegas = []
-    fbs = []
-    for u in states:
-        point_max = torch.tensor(0.0, device=states.device, dtype=states.dtype)
-        for _ in range(pairs):
-            a = torch.randn(dim, generator=gen, device=states.device, dtype=states.dtype)
-            b = torch.randn(dim, generator=gen, device=states.device, dtype=states.dtype)
-            a = a / torch.linalg.norm(a).clamp_min(1e-30)
-            b = b / torch.linalg.norm(b).clamp_min(1e-30)
-            da = finite_difference_custom(step_fn, u, dt, a, fd_eps)
-            db = finite_difference_custom(step_fn, u, dt, b, fd_eps)
-            point_max = torch.maximum(
-                point_max,
-                torch.abs(da @ (J @ db) - a @ (J @ b)),
-            )
-        omegas.append(point_max.detach())
-        fwd = step_fn(u, dt)
-        back = step_fn(fwd, -dt)
-        fbs.append(torch.linalg.norm(back - u).detach())
-    return torch.stack(omegas), torch.stack(fbs)
-
-
-def finite_difference_custom(
-    step_fn: Callable[[torch.Tensor, float], torch.Tensor],
-    u: torch.Tensor,
-    dt: float,
-    direction: torch.Tensor,
-    eps: float,
-) -> torch.Tensor:
-    norm_d = torch.linalg.norm(direction).clamp_min(1e-30)
-    step = eps * (1.0 + torch.linalg.norm(u)) / norm_d
-    return (step_fn(u + step * direction, dt) - step_fn(u - step * direction, dt)) / (2.0 * step)
-
-
-def rollout_mse(step_fn: Callable[[torch.Tensor, float], torch.Tensor], system: str, device: torch.device, steps: int, max_ics: int) -> float:
+    system: str,
+    device: torch.device,
+    steps: int,
+    max_ics: int,
+) -> float:
     data = torch_load(REPO / "data" / system / "test.pt", map_location="cpu")
+    if steps < 1 or steps >= data.shape[1] or max_ics < 1 or max_ics > len(data):
+        raise ValueError("Requested rollout is outside the available test data")
     data = data[:max_ics, : steps + 1].to(device=device, dtype=DTYPE)
     dt = float(SYSTEM_DT[system])
     u = data[:, 0, :]
@@ -233,7 +192,8 @@ def rollout_mse(step_fn: Callable[[torch.Tensor, float], torch.Tensor], system: 
         u = step_fn(u, dt)
         preds.append(u)
     pred = torch.stack(preds, dim=1)
-    return float(torch.mean((pred - data[:, 1:, :]) ** 2).detach().cpu())
+    difference = state_difference(system, pred, data[:, 1:, :])
+    return float(torch.mean(difference**2).detach().cpu())
 
 
 def audit_config(
@@ -252,9 +212,9 @@ def audit_config(
 ) -> Dict[str, object]:
     dt = float(SYSTEM_DT[system])
     t0 = time.time()
-    rho, counts, converged = stage_metrics(model, states, dt, solver, max_iters, tol)
+    rho, counts, converged, increment_hits = stage_metrics(model, states, dt, solver, max_iters, tol)
     step_fn = make_step_fn(model, solver, max_iters, tol)
-    omega, fb = symp_fb_metrics(step_fn, states.shape[-1], states, dt, pairs, fd_eps, seed)
+    omega, fb = symplectic_and_fb_audit(step_fn, states, dt, pairs, fd_eps, seed)
     mse = rollout_mse(step_fn, system, device, rollout_steps, rollout_ics)
     if device.type == "cuda":
         torch.cuda.synchronize(device)
@@ -264,6 +224,11 @@ def audit_config(
         "max_iters": int(max_iters),
         "tol": float(tol),
         "samples": int(states.shape[0]),
+        "random_pairs_per_sample": int(pairs),
+        "direction_seed": int(seed),
+        "finite_difference_eps": float(fd_eps),
+        "increment_tolerance_count": increment_hits,
+        "converged_count_definition": "final normalized equation residual <= tolerance",
         "converged_count": int(converged),
         "max_rho_F": summarize(rho)["max"],
         "median_rho_F": summarize(rho)["median"],
@@ -314,10 +279,19 @@ def main() -> None:
     parser.add_argument("--device", default="cuda" if torch.cuda.is_available() else "cpu")
     parser.add_argument("--rollout-steps", type=int, default=200)
     parser.add_argument("--rollout-ics", type=int, default=4)
-    parser.add_argument("--out-json", default=str(REPO / "results" / "nonseparable_solver_control_comparison.json"))
-    parser.add_argument("--out-md", default=str(REPO / "results" / "nonseparable_solver_control_comparison.md"))
+    parser.add_argument(
+        "--out-json", default=str(REPO / "results" / "nonseparable_solver_control_comparison.json")
+    )
+    parser.add_argument(
+        "--out-md", default=str(REPO / "results" / "nonseparable_solver_control_comparison.md")
+    )
     args = parser.parse_args()
 
+    if (
+        not math.isfinite(args.fd_eps)
+        or min(args.samples, args.pairs, args.fd_eps, args.rollout_steps, args.rollout_ics) <= 0
+    ):
+        parser.error("Use positive sample counts, finite-difference step and rollout sizes")
     device = torch.device(args.device)
     configs = [
         ("fixed", 5, 1e-6),
@@ -347,24 +321,33 @@ def main() -> None:
                 args.rollout_steps,
                 args.rollout_ics,
             )
-            row["checkpoint"] = str(checkpoint.relative_to(REPO))
+            row["checkpoint"] = checkpoint.relative_to(REPO).as_posix()
             row["checkpoint_sha256"] = sha256(checkpoint)
+            row["evaluation_role"] = "fixed-checkpoint solver sensitivity without retraining"
             row["checkpoint_epoch"] = int(payload.get("epoch", -1))
-            row["evaluation_role"] = "fixed-checkpoint solver sensitivity; no retraining"
+            row["checkpoint_training_seed"] = payload.get("args", {}).get("seed")
             rows.append(row)
     payload = {
         "generated_by": "scripts/compare_nonseparable_solve_controls.py",
-        "generated_at_unix": time.time(),
-        "device": str(device),
+        "evaluation_schema": "midpoint_solver_controls_euler_predictor",
+        "fixed_point_initial_guess": "explicit Euler predictor",
         "map_defect_normalization": "none",
         "primary_training_solver_default": {"implicit_max_iters": 5, "implicit_tol": 1e-6},
         "audit_is_retraining": False,
+        "fixed_point_stopping": "per-state absolute Euclidean increment < tolerance",
+        "fixed_point_iteration_count": "corrections after predictor",
+        "rollout_error": "MSE excluding initial state, wrapped angles per state_difference",
+        "newton_initialization": "Euler predictor and up to two midpoint corrections before Newton",
+        "script_sha256": sha256(Path(__file__)),
+        "generated_at_unix": time.time(),
+        "device": str(device),
         "rows": rows,
     }
     out_json = Path(args.out_json)
     out_md = Path(args.out_md)
     out_json.parent.mkdir(parents=True, exist_ok=True)
-    out_json.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+    out_md.parent.mkdir(parents=True, exist_ok=True)
+    out_json.write_text(json.dumps(json_finite(payload), indent=2, allow_nan=False), encoding="utf-8")
     write_md(rows, out_md)
     print(f"[compare] wrote {out_json}")
     print(f"[compare] wrote {out_md}")

@@ -102,8 +102,8 @@
     {
       "path": "scripts/evaluate_fput_recurrence.py",
       "status": "present",
-      "bytes": 10939,
-      "sha256": "ff9cfa0e978c9237735cb8ccf676dd47306070860881f596ec960b6cf5a94c1c"
+      "bytes": 19457,
+      "sha256": "1f4008dd1497e463008322036d1cc98c30c677cd6022f3d7a710c666404c5411"
     },
     {
       "path": "scripts/evaluate_multi_ic.py",
@@ -126,14 +126,14 @@
     {
       "path": "scripts/evaluate_double_pendulum_time_curves.py",
       "status": "present",
-      "bytes": 8417,
-      "sha256": "512672657e74e4aa1e59514e53336a141f6c69307b493931a2ed2a9470251fad"
+      "bytes": 12240,
+      "sha256": "7292496f98ef8aa77e3c94756aa4f82509d0eb8aa11a95370fc509a3b18438f7"
     },
     {
       "path": "scripts/evaluate_spherical_pendulum_meridian.py",
       "status": "present",
-      "bytes": 13394,
-      "sha256": "e4abef37b60abf78009cf6c3d91c6246afd61ca88cfe1f92f5691602b185516a"
+      "bytes": 22370,
+      "sha256": "6f5403b93f238619ff509f2ac70f8a6d338b7d8b84c08fb8763883ee106c90fd"
     },
     {
       "path": "scripts/run_multiseed_study.py",
@@ -144,14 +144,14 @@
     {
       "path": "scripts/audit_finite_solve_symplecticity.py",
       "status": "present",
-      "bytes": 15061,
-      "sha256": "0311ba913d5216430589eac9adb3ed219dcf9f7a04957a2b324d0cf79c1d0dbf"
+      "bytes": 24317,
+      "sha256": "0d82521604ee40fae98d8750e3ba3722ac83ed072c18152d55ebb3524c9e645a"
     },
     {
       "path": "scripts/compare_nonseparable_solve_controls.py",
       "status": "present",
-      "bytes": 13944,
-      "sha256": "62624c323b8d72c40a733a5b6b1e438971ea58900a0a1f7f519be05fee80556b"
+      "bytes": 13377,
+      "sha256": "9649277098c7b40d403ba1bcc986d866b393d6b1bc4b17eafa700789202079a4"
     },
     {
       "path": "scripts/evaluate_phi4_time_curves.py",
@@ -186,8 +186,8 @@
     {
       "path": "scripts/run_final_benchmarks.py",
       "status": "present",
-      "bytes": 8477,
-      "sha256": "f732c7c3d4c2833baa9342f7c4219016876a419a62e00f52350e2da8600dbb9d"
+      "bytes": 11408,
+      "sha256": "99ebfbdbdf070a247beef0b034a738294ba3a2240d11eaba003399eb3be63975"
     },
     {
       "path": "scripts/evaluate_structural_diagnostics.py",
@@ -200,6 +200,24 @@
       "status": "present",
       "bytes": 12502,
       "sha256": "b0d999e665ad729c78e8bc6af2677a22a37d935be8e2f59deb3ec406ffb84db9"
+    },
+    {
+      "path": "scripts/plot_spherical_pendulum_metric_dotplot.py",
+      "status": "present",
+      "bytes": 14985,
+      "sha256": "9b42a9514ec4f61301192dd948b0bfbd0a987292416025815fe796ad97c53a99"
+    },
+    {
+      "path": "scripts/redraw_fput_cached.py",
+      "status": "present",
+      "bytes": 27718,
+      "sha256": "973c4e2d6bf0c08e253311e066c4ad098dfb0471112f0ac165a2cf769e92e075"
+    },
+    {
+      "path": "tests/test_metrics.py",
+      "status": "present",
+      "bytes": 4563,
+      "sha256": "58105c6b95e258a53d9452b97a75c6389016a3c59ef35b977068f27d8dd05114"
     }
   ],
   "data": [
@@ -4025,6 +4043,6 @@
       }
     }
   ],
-  "code_generated_at": "2026-08-12T17:03:00+08:00",
-  "code_revision_note": "GitHub-release remediation: neutral verifier, LFS metadata, citation metadata, cache/privacy cleanup, and publication documentation."
+  "code_generated_at": "2026-12-28T08:56:47+00:00",
+  "code_revision_note": "Consolidate solver and trajectory diagnostics, plotting and regression tests. Archived data and checkpoint records are unchanged."
 }
