@@ -113,7 +113,7 @@ def residual_stage_audit(
         active = ~done
         counts += active.long()
         v = torch.where(active.unsqueeze(-1), v_new, v)
-        done |= active & (diff < tol)
+        done |= active & (counts >= 2) & (diff < tol)
         if bool(done.all()):
             break
 

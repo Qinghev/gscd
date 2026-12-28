@@ -168,6 +168,7 @@ def summarise(raw_rows):
         seed_mse = np.array(seed_mse, dtype=float)
         seed_drift = np.array(seed_drift, dtype=float)
         seed_time = np.array(seed_time, dtype=float)
+        seed_ddof = 0 if system in ("toda", "phi4") else 1
         summary.append({
             "system": system,
             "model": model,
@@ -177,9 +178,9 @@ def summarise(raw_rows):
             "ic_per_seed": int(len(rows) / max(len(by_seed), 1)),
             "steps": int(rows[0]["steps"]),
             "mse_seed_mean": float(seed_mse.mean()),
-            "mse_seed_std": float(seed_mse.std(ddof=1)),
+            "mse_seed_std": float(seed_mse.std(ddof=seed_ddof)),
             "drift_seed_mean": float(seed_drift.mean()),
-            "drift_seed_std": float(seed_drift.std(ddof=1)),
+            "drift_seed_std": float(seed_drift.std(ddof=seed_ddof)),
             "mse_all_ic_mean": float(all_mse.mean()),
             "mse_all_ic_std": float(all_mse.std(ddof=1)),
             "drift_all_ic_mean": float(all_drift.mean()),

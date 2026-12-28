@@ -1,8 +1,8 @@
-# Learned Split Hamiltonian Maps: Modified Dynamics and Finite-Iteration Effects
+# Learning Split Hamiltonian Maps: Modified Dynamics and Symplectic Errors from Finite Iterations
 
 This repository contains the code and numerical data for the paper
-"Learned Split Hamiltonian Maps: Modified Dynamics and Finite-Iteration
-Effects." The method, referred to as GSC-HNN in the code, combines a Cayley
+"Learning Split Hamiltonian Maps: Modified Dynamics and
+Symplectic Errors from Finite Iterations." The method, referred to as GSC-HNN in the code, combines a Cayley
 linear Hamiltonian step with a neural Hamiltonian residual in a symmetric
 composition.
 
@@ -50,13 +50,16 @@ The settings shared by all experiments are described in
 `REPRODUCIBILITY.md`. Commands specific to each system are given in
 `experiments/<system>/README.md`.
 
-For example, the FPUT recurrence experiment can be evaluated with
+Recreate Figure 1 from the FPUT reference trajectories and run the separate
+recurrence diagnostics with
 
 ```bash
+python scripts/plot_fput_reference_window.py --out tmp/check/figures
 python scripts/evaluate_fput_recurrence.py \
-  --models gscd hnn hnn_symp node gsympnet \
+  --models gscd hnn node gsympnet \
   --seeds 0 1 2 3 4 --device cuda:0 \
-  --output_stem gsympnet_fput_recurrence_5seed
+  --output_stem fput_event_diagnostics
+python scripts/plot_fput_recurrence_profile.py --input results/fput_event_diagnostics.json
 ```
 
 The common multiseed training driver is
@@ -68,11 +71,10 @@ python scripts/run_multiseed_study.py \
   --seeds 0 1 2 3 4 --device cuda:0
 ```
 
-The full-state residual experiments use an explicit-Euler predictor followed
-by fixed-point iterations for the implicit midpoint equation. Training and the
-main evaluations use at most five iterations with tolerance `1e-6`; the
-fixed-checkpoint numerical audit uses at most 12 iterations with tolerance
-`1e-10`.
+The full-state residual solver starts with an explicit Euler predictor.
+The current training default allows five midpoint corrections. For the
+spherical pendulum in Table 2 and Figure 4, use `--corrections 4` (`1e-6`).
+The tighter Table 3 audit uses 11 corrections (`1e-10`).
 
 ## Data and Trained Models
 
@@ -91,8 +93,8 @@ arguments. File sizes and SHA-256 hashes are listed in
 
 If you use this code or the accompanying data, please cite
 
-> Qinghe Wang, Xuan Wu, and Kailiang Wu. "Learned Split Hamiltonian Maps:
-> Modified Dynamics and Finite-Iteration Effects."
+> Qinghe Wang, Xuan Wu, and Kailiang Wu. "Learning Split Hamiltonian Maps:
+> Modified Dynamics and Symplectic Errors from Finite Iterations."
 
 Citation metadata are also provided in `CITATION.cff`.
 

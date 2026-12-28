@@ -35,27 +35,46 @@ then applies a fixed-point realization of implicit midpoint. In batched
 execution, convergence is tracked independently for each state, so a state's
 returned iterate does not depend on the other states in its batch.
 
-- Primary training and evaluation: five iterations, increment tolerance
-  `1e-6`.
-- Strict fixed-checkpoint audit: 12 iterations, increment tolerance `1e-10`.
+In `src/model.py`, `implicit_max_iters` counts midpoint corrections.
+The total number of updates includes one Euler predictor. The first
+stopping test compares the first correction with the predictor using the
+absolute Euclidean norm of the increment.
 
-The strict audit re-evaluates the primary seed-0 checkpoints and does not
-retrain them. Historical `fp5`, `fp8`, and `fp12` retraining pilots are not
-part of this release.
+| Setting | Maximum corrections | Maximum total updates | Tolerance |
+| --- | ---: | ---: | ---: |
+| Current training default | 5 | 6 | `1e-6` |
+| Spherical pendulum (Table 2, Figure 4) and Table 3 baseline | 4 | 5 | `1e-6` |
+| Table 3 tighter solve | 11 | 12 | `1e-10` |
 
-The audit reports the normalized midpoint equation residual `rho_F`.
-Forward backward and randomized symplectic form defects are unnormalized,
-matching the manuscript definitions. Tangent actions in the latter indicator
-are estimated by centered finite differences with the step recorded in the
-result JSON.
+For Table 3, use the `total_5` and `total_12` rows of
+`results/finite_iteration/M1_audit.csv`. To repeat the audit on 256 states
+per system with the seed-0 checkpoints and eight tangent pairs, run
+
+```bash
+mkdir -p tmp/check
+python scripts/M1_audit.py --repo . --compare-counts --fd-pairs 8 \
+  --out tmp/check/M1_audit.csv --states-out tmp/check/M1_states.csv
+```
+
+The V3 fixed-point controls count total updates. Their archived JSON
+files use other sample sizes. The residual-stage Frobenius norm in the
+V3 audit differs from the full-step spectral norm in Table 3.
+
+## Seed statistics
+
+Average over initial conditions within each seed first. For MSE and
+energy drift, `evaluate_multi_ic.py` uses the population standard deviation
+across seeds for Toda and phi4 (Table 1, `ddof=0`) and the sample standard
+deviation for the pendula (`ddof=1`).
 
 ## Periodic coordinate error
 
 All manuscript-facing endpoint evaluators use the same shortest-arc state
 difference. Both double pendulum angles are wrapped to `[-pi, pi)`. For the
 spherical pendulum, only the azimuth `phi` is periodic; the polar coordinate
-`theta` is not wrapped. The authoritative common pendulum archive is
-`results/multi_ic_pendula_wrapped_5seed.json`.
+`theta` is not wrapped. Use `results/multi_ic_pendula_wrapped_5seed.json` for
+the double pendulum endpoints and `results/spherical_pendulum/rollouts.csv`
+for the revised spherical pendulum results.
 
 ## Training
 
@@ -78,6 +97,10 @@ Retraining validates the statistical protocol but is not expected to recreate
 bit-identical weights.
 
 ## Exact reproduction boundary
+
+The released GSC-HNN and HNN-Implicit pendulum checkpoints predate
+per-state stopping and omit the original iteration limit. Long double
+pendulum reruns can differ from the archived trajectories.
 
 Exact numerical reproduction of the archived results requires the released
 tensors and checkpoints. The legacy FPUT and double pendulum generators did not

@@ -201,7 +201,7 @@ def plot(payload: dict, output_stem: str) -> None:
     panels = [
         ("cumulative_angle_rmse_mean", "Running angle RMSE", "linear", False),
         ("median_relative_error_mean", "Median relative error", "linear", False),
-        ("shadow_survival_tau050_mean", r"First-exit survival ($e_{\rm rel}\leq0.50$)", "linear", True),
+        ("instantaneous_below_tau050_mean", r"Fraction with $e_{\rm rel}\leq0.50$", "linear", True),
     ]
     models = [model for model in MODEL_ORDER if model in payload["summary"]]
     for ax, (key, ylabel, scale, higher_better) in zip(axes, panels):

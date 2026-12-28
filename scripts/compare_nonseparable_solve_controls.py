@@ -73,7 +73,7 @@ def fixed_point_stage(
         diff = float(torch.linalg.norm(v_new - v).detach().cpu())
         v = v_new
         iters += 1
-        if diff < tol:
+        if iters >= 2 and diff < tol:
             break
     F = residual_vector(model.nonlin_part, u, v, dt, J, create_graph=False)
     rho = float((torch.linalg.norm(F) / (1.0 + torch.linalg.norm(u) + torch.linalg.norm(v))).detach().cpu())

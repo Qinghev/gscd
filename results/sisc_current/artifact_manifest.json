@@ -108,8 +108,8 @@
     {
       "path": "scripts/evaluate_multi_ic.py",
       "status": "present",
-      "bytes": 13738,
-      "sha256": "070152444656f426d6487da5dc81397a2d2a7d8e7039766b0acf9ed3e9566f69"
+      "bytes": 13813,
+      "sha256": "33283b189cb83aa30c57b776cfe2b9de863f54ddda693ecd9a755481680330d9"
     },
     {
       "path": "scripts/evaluate_toda_time_curves.py",
@@ -126,8 +126,8 @@
     {
       "path": "scripts/evaluate_double_pendulum_time_curves.py",
       "status": "present",
-      "bytes": 12259,
-      "sha256": "d94503fe8fa29c7e24f75fd2cbb703ca28c7a517bd8d52fa21fdf407bec48a7f"
+      "bytes": 12255,
+      "sha256": "b0ebae4e92fb696c9f40066e34078af780f62494920bb0ac20ac1809fb6420fd"
     },
     {
       "path": "scripts/evaluate_spherical_pendulum_meridian.py",
@@ -144,14 +144,14 @@
     {
       "path": "scripts/audit_finite_solve_symplecticity.py",
       "status": "present",
-      "bytes": 23222,
-      "sha256": "36a48bdb082b94221e3191ea4a401ca1505a6a0bb488727dc2c9accb5d80f59c"
+      "bytes": 23238,
+      "sha256": "575d4e33d8d4c04b54bbdf4cb515cd7958a3fb1ce1484716eb554c293b71ab09"
     },
     {
       "path": "scripts/compare_nonseparable_solve_controls.py",
       "status": "present",
-      "bytes": 14967,
-      "sha256": "6c91d082eee6d3ba977b161993b84174441399be614caf3688f956bb017faf35"
+      "bytes": 14982,
+      "sha256": "37cf4e15f4b25bdce746fd3aa596793f25b9d4a91b90be3e2e4022ba61b50c80"
     },
     {
       "path": "scripts/evaluate_phi4_time_curves.py",
@@ -254,6 +254,12 @@
       "status": "present",
       "bytes": 7798,
       "sha256": "2d4bb8226da7947bd8661f0b3fa95da528c36b447277661bf5417ed982d03eea"
+    },
+    {
+      "path": "scripts/plot_fput_reference_window.py",
+      "status": "present",
+      "bytes": 4141,
+      "sha256": "81bb6b04a98b95ea885ec5e3291eaee3104da674ba9c59a21df1f58b0a54a7b1"
     }
   ],
   "data": [

@@ -14,7 +14,7 @@ version: 0.1.0
 date-released: 2026-08-24
 preferred-citation:
   type: article
-  title: "Learned Split Hamiltonian Maps: Modified Dynamics and Finite-Iteration Effects"
+  title: "Learning Split Hamiltonian Maps: Modified Dynamics and Symplectic Errors from Finite Iterations"
   authors:
     - family-names: Wang
       given-names: Qinghe
