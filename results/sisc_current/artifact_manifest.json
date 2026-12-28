@@ -204,8 +204,8 @@
     {
       "path": "scripts/plot_spherical_pendulum_metric_dotplot.py",
       "status": "present",
-      "bytes": 15196,
-      "sha256": "d101b33594764ace7ef91bc2e90e712b777f4d453dada44ae3c33ed2e0f3e10c"
+      "bytes": 15968,
+      "sha256": "982f27e6bd038ba710130a806cc0e92ea118a934833d0d0b996f1db2b5f7f4ad"
     },
     {
       "path": "scripts/redraw_fput_cached.py",

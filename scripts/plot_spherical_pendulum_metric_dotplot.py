@@ -86,7 +86,10 @@ def merged_summary(paths: list[Path]) -> dict[str, dict]:
         incoming = read_summary(path)
         overlap = rows.keys() & incoming.keys()
         if overlap:
-            raise ValueError(f"Duplicate models in {path}: {sorted(overlap)}")
+            raise ValueError(
+                f"Duplicate models in {path}: {sorted(overlap)}. Select one authoritative file per model; "
+                "later files must not silently overwrite earlier results."
+            )
         rows.update(incoming)
     if "gscd" not in rows:
         raise KeyError("Missing spherical-pendulum summary for baseline model 'gscd'")
@@ -106,9 +109,12 @@ def merged_summary(paths: list[Path]) -> dict[str, dict]:
         values = [row["_comparison_metadata"].get(key) for row in rows.values()]
         known = {json.dumps(value, sort_keys=True) for value in values if value is not None}
         if len(known) > 1:
-            raise ValueError(f"Input summaries disagree on {key}")
+            raise ValueError(f"Input summaries disagree on {key}; resolve provenance before plotting ratios")
         if any(value is None for value in values):
-            warnings.warn(f"Some input summaries lack {key}", stacklevel=2)
+            warnings.warn(
+                f"Some input summaries lack {key}; full provenance equivalence cannot be verified from these files",
+                stacklevel=2,
+            )
     return rows
 
 
@@ -129,7 +135,7 @@ def normalized(rows: dict[str, dict], model: str, mean_key: str, std_key: str):
 def cloud_coverage(row, kind):
     coverage = row.get("coverage", {}).get(kind)
     if coverage is not None:
-        return dict(coverage)
+        return dict(coverage, verification="explicit coverage metadata")
     raw = row.get("_raw_rows", [])
     gt_key = "gt_num_section_crossings" if kind == "section" else "gt_num_return_points"
     alternate = "num_reference_section_crossings" if kind == "section" else "num_reference_return_pairs"
@@ -142,11 +148,17 @@ def cloud_coverage(row, kind):
             "reference_ineligible_total": len(raw) - len(eligible),
             "comparisons_available_total": len(available),
             "prediction_missing_on_eligible_total": len(eligible) - len(available),
+            "verification": (
+                "reconstructed from recorded counts and finite scores; full-horizon validity unrecorded"
+                if any("prediction_status" not in r for r in raw)
+                else "reconstructed from raw rows"
+            ),
         }
     return {
         "reference_eligible_total": None,
         "comparisons_available_total": row.get(f"{kind}_valid_pairs"),
         "prediction_missing_on_eligible_total": None,
+        "verification": "reference eligibility unavailable in legacy summary",
     }
 
 
@@ -164,8 +176,8 @@ def render(rows: dict[str, dict], output_dir: Path, stem: str) -> list[Path]:
             "pdf.fonttype": 42,
         }
     )
-    fig, axes = plt.subplots(1, 3, figsize=(7.2, 3.4), sharey=True)
-    fig.subplots_adjust(left=0.17, right=0.985, top=0.80, bottom=0.26, wspace=0.35)
+    fig, axes = plt.subplots(1, 3, figsize=(7.2, 2.7), sharey=True)
+    fig.subplots_adjust(left=0.15, right=0.98, top=0.82, bottom=0.21, wspace=0.16)
     y = np.arange(len(models), dtype=float)
     panels = (
         (axes[0], (("mse_seed_mean", "mse_seed_std", "o", 0.0, "mse"),), "Rollout MSE"),
@@ -254,7 +266,6 @@ def render(rows: dict[str, dict], output_dir: Path, stem: str) -> list[Path]:
         ax.set_xlabel(
             "ratio to GSC-HNN (log$_2$)" if ax.get_xscale() == "log" else "ratio to GSC-HNN (linear)"
         )
-        ax.set_title(title, pad=4)
         ax.grid(True, axis="x", which="major", linestyle=":", alpha=0.3)
     axes[0].set_yticks(y)
     axes[0].set_yticklabels([MODEL_LABELS[model] for model in models])
@@ -266,14 +277,12 @@ def render(rows: dict[str, dict], output_dir: Path, stem: str) -> list[Path]:
     fig.legend(
         handles=handles, loc="upper center", bbox_to_anchor=(0.58, 0.98), ncol=2, frameon=False, fontsize=8
     )
-    fig.text(0.17, 0.115, "Means and seed SDs divided by a fixed GSC-HNN mean.", fontsize=6.2)
-    fig.text(0.17, 0.058, "Cloud errors are conditional; see coverage table.", fontsize=5.8)
 
     output_dir.mkdir(parents=True, exist_ok=True)
     outputs = []
     for suffix in ("pdf", "png"):
         target = output_dir / f"{stem}.{suffix}"
-        fig.savefig(target, dpi=300, bbox_inches="tight")
+        fig.savefig(target, dpi=300)
         outputs.append(target)
     plt.close(fig)
     coverage_rows = []
@@ -288,6 +297,7 @@ def render(rows: dict[str, dict], output_dir: Path, stem: str) -> list[Path]:
                     "reference_eligible": cov.get("reference_eligible_total"),
                     "reference_ineligible": cov.get("reference_ineligible_total"),
                     "prediction_unavailable_on_eligible": cov.get("prediction_missing_on_eligible_total"),
+                    "verification": cov.get("verification"),
                     "source": rows[model].get("_input_path"),
                 }
             )
@@ -301,8 +311,14 @@ def render(rows: dict[str, dict], output_dir: Path, stem: str) -> list[Path]:
         json.dumps(
             {
                 "plot_schema": "spherical_dotplot_20261204",
-                "normalization": "each metric divided by the fixed GSC-HNN mean",
-                "axis_policy": "log when all mean-SD endpoints are positive, otherwise linear",
+                "normalization": (
+                    "each metric divided by the fixed GSC-HNN mean; SD scaled by that fixed denominator, "
+                    "not a confidence interval for a random ratio"
+                ),
+                "axis_policy": (
+                    "log only when every arithmetic mean-SD endpoint is positive; otherwise linear, "
+                    "including zero and negative endpoints"
+                ),
                 "input_sources": {
                     model: {
                         "path": rows[model].get("_input_path"),
