@@ -1,0 +1,263 @@
+from __future__ import annotations
+
+import argparse
+import json
+import csv
+import hashlib
+import warnings
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import numpy as np
+from matplotlib.lines import Line2D
+
+REPO = Path(__file__).resolve().parents[1]
+RESULTS = REPO / "results"
+MODEL_ORDER = (
+    "gscd",
+    "gscd_nosplit",
+    "gsympnet",
+    "hnn",
+    "hnn_implicit",
+    "hnn_symp",
+    "node",
+)
+MODEL_LABELS = {
+    "gscd": "GSC-HNN",
+    "gscd_nosplit": "GSC-no-split",
+    "gsympnet": "G-SympNet",
+    "hnn": "HNN",
+    "hnn_implicit": "HNN-Implicit",
+    "hnn_symp": "HNN-sep-symp",
+    "node": "NODE",
+}
+MODEL_COLORS = {
+    "gscd": "#0072B2",
+    "gscd_nosplit": "#CC79A7",
+    "gsympnet": "#6A3D9A",
+    "hnn": "#009E73",
+    "hnn_implicit": "#7F3C8D",
+    "hnn_symp": "#4C78A8",
+    "node": "#D55E00",
+}
+
+def read_summary(path: Path) -> dict[str, dict]:
+    path = Path(path)
+    contents = path.read_bytes()
+    payload = json.loads(contents)
+    summary = payload["summary"]
+    items = list(summary.items()) if isinstance(summary, dict) else [(r["model"], r) for r in summary]
+    rows = {}
+    provenance = payload.get("evaluation_provenance", {})
+    for model, original in items:
+        if model in rows:
+            raise ValueError(f"Duplicate model {model!r} within {path}")
+        row = dict(original)
+        raw = [r for r in payload.get("raw", []) if r.get("model") == model]
+        row["_input_path"] = str(path.resolve())
+        row["_input_sha256"] = hashlib.sha256(contents).hexdigest()
+        row["_raw_rows"] = raw
+        row["_comparison_metadata"] = {
+            "evaluation_schema": payload.get("evaluation_schema"),
+            "section_definition": payload.get("section_definition"),
+            "state_error_definition": payload.get("state_error_definition"),
+            "reference_data_sha256": provenance.get("reference_data_sha256", payload.get("reference_data_sha256")),
+            "dt": provenance.get("dt", payload.get("dt")),
+        }
+        if raw:
+            row.setdefault("seed_ids", sorted({int(r["seed"]) for r in raw}))
+            if all("ic_index" in r for r in raw):
+                pairs = [(int(r["seed"]), int(r["ic_index"])) for r in raw]
+                if len(pairs) != len(set(pairs)):
+                    raise ValueError(f"Duplicate seed/IC rows for {model} in {path}")
+                row["_pair_ids"] = sorted(pairs)
+        rows[model] = row
+    return rows
+
+def merged_summary(paths: list[Path]) -> dict[str, dict]:
+    rows: dict[str, dict] = {}
+    for path in paths:
+        incoming = read_summary(path)
+        overlap = rows.keys() & incoming.keys()
+        if overlap:
+            raise ValueError(f"Duplicate models in {path}: {sorted(overlap)}")
+        rows.update(incoming)
+    if "gscd" not in rows:
+        raise KeyError("Missing spherical-pendulum summary for baseline model 'gscd'")
+    for key in ("num_seeds", "ic_per_seed", "steps", "seed_ids", "_pair_ids"):
+        known = {json.dumps(row[key], sort_keys=True) for row in rows.values() if row.get(key) is not None}
+        if len(known) > 1:
+            raise ValueError(f"Input summaries disagree on {key}; compare the same requested seed/IC population and horizon")
+    for key in ("evaluation_schema", "section_definition", "state_error_definition", "reference_data_sha256", "dt"):
+        values = [row["_comparison_metadata"].get(key) for row in rows.values()]
+        known = {json.dumps(value, sort_keys=True) for value in values if value is not None}
+        if len(known) > 1:
+            raise ValueError(f"Input summaries disagree on {key}")
+        if any(value is None for value in values):
+            warnings.warn(f"Some input summaries lack {key}", stacklevel=2)
+    return rows
+
+def normalized(rows: dict[str, dict], model: str, mean_key: str, std_key: str):
+    denominator = rows["gscd"].get(mean_key)
+    if denominator is None or not np.isfinite(denominator) or denominator <= 0:
+        raise ValueError(f"No finite positive GSC-HNN normalization for {mean_key}")
+    mean, std = rows[model].get(mean_key), rows[model].get(std_key)
+    if mean is None or not np.isfinite(mean) or mean < 0:
+        return None, None
+    if std is not None and np.isfinite(std) and std < 0:
+        raise ValueError(f"Negative standard deviation for {model}/{std_key}")
+    return float(mean) / float(denominator), float(std) / float(denominator) if std is not None and np.isfinite(std) else None
+
+
+def cloud_coverage(row, kind):
+    coverage = row.get("coverage", {}).get(kind)
+    if coverage is not None:
+        return dict(coverage)
+    raw = row.get("_raw_rows", [])
+    gt_key = "gt_num_section_crossings" if kind == "section" else "gt_num_return_points"
+    alternate = "num_reference_section_crossings" if kind == "section" else "num_reference_return_pairs"
+    metric = "section_cloud_rmse" if kind == "section" else "return_map_cloud_rmse"
+    if raw and all(gt_key in r or alternate in r for r in raw):
+        eligible = [r for r in raw if r.get(gt_key, r.get(alternate, 0)) > 0]
+        available = [r for r in eligible if r.get(metric) is not None and np.isfinite(r[metric])]
+        return {
+            "reference_eligible_total": len(eligible),
+            "reference_ineligible_total": len(raw) - len(eligible),
+            "comparisons_available_total": len(available),
+            "prediction_missing_on_eligible_total": len(eligible) - len(available),
+        }
+    return {"reference_eligible_total": None,
+            "comparisons_available_total": row.get(f"{kind}_valid_pairs"),
+            "prediction_missing_on_eligible_total": None}
+
+def render(rows: dict[str, dict], output_dir: Path, stem: str) -> list[Path]:
+    models = [model for model in MODEL_ORDER if model in rows]
+    if not models:
+        raise KeyError("No spherical-pendulum summaries found")
+    plt.rcParams.update({"font.family": "serif", "font.size": 8,
+                         "axes.labelsize": 8, "xtick.labelsize": 7, "ytick.labelsize": 7,
+                         "pdf.fonttype": 42})
+    fig, axes = plt.subplots(1, 3, figsize=(7.2, 3.4), sharey=True)
+    fig.subplots_adjust(left=0.17, right=0.985, top=0.80, bottom=0.26, wspace=0.35)
+    y = np.arange(len(models), dtype=float)
+    panels = (
+        (axes[0], (("mse_seed_mean", "mse_seed_std", "o", 0.0, "mse"),), "Rollout MSE"),
+        (axes[1], (("section_cloud_rmse_seed_mean", "section_cloud_rmse_seed_std", "o", -0.17, "section"),
+                   ("return_map_cloud_rmse_seed_mean", "return_map_cloud_rmse_seed_std", "s", 0.17, "return")), "Initial-meridian geometry"),
+        (axes[2], (("max_p_phi_drift_seed_mean", "max_p_phi_drift_seed_std", "o", 0.0, "momentum"),), r"$p_\phi$ drift"),
+    )
+    audit_entries = []
+    for ax, series, title in panels:
+        endpoints = []
+        for mean_key, std_key, marker, offset, label in series:
+            for index, model in enumerate(models):
+                reason = None
+                try:
+                    ratio, error = normalized(rows, model, mean_key, std_key)
+                except ValueError as exc:
+                    if "Negative standard deviation" in str(exc):
+                        raise
+                    ratio, error, reason = None, None, str(exc)
+                if ratio is None:
+                    reason = reason or "mean unavailable"
+                    ax.text(0.96, y[index] + offset, "NA", transform=ax.get_yaxis_transform(),
+                            ha="right", va="center", fontsize=6.2, color=MODEL_COLORS[model])
+                else:
+                    if error is None:
+                        reason = "mean available; SD unavailable"
+                    endpoints.extend([ratio - (error or 0.0), ratio + (error or 0.0)])
+                    ax.errorbar(ratio, y[index] + offset, xerr=error, fmt=marker,
+                                markersize=4.0, color=MODEL_COLORS[model], markeredgecolor="black",
+                                markeredgewidth=0.3, elinewidth=0.8, capsize=1.5)
+                audit_entries.append({"model": model, "metric": label, "ratio": ratio,
+                                      "scaled_seed_sd": error, "status": reason or "available"})
+        ax.axvline(1.0, color="0.35", linewidth=0.8, linestyle=":")
+        if endpoints and min(endpoints) > 0:
+            ax.set_xscale("log", base=2)
+            lo, hi = min(0.8, min(endpoints) * 0.8), max(1.2, max(endpoints) * 1.2)
+            powers = np.arange(int(np.floor(np.log2(lo))), int(np.ceil(np.log2(hi))) + 1)
+            stride = max(1, int(np.ceil(len(powers) / 6)))
+            ticks = sorted({float(2.0**p) for p in powers[::stride] if lo <= 2.0**p <= hi} | {1.0})
+            if len(ticks) < 2:
+                ticks = [lo, 1.0, hi]
+            ax.set_xticks(ticks)
+            ax.set_xticklabels([f"{tick:.3g}" for tick in ticks])
+            ax.set_xlim(lo, hi)
+        elif endpoints:
+            lo, hi = min(0.0, min(endpoints)), max(1.0, max(endpoints))
+            span = max(hi - lo, 0.1)
+            ax.set_xlim(lo - 0.06 * span, hi + 0.06 * span)
+            ax.axvline(0.0, color="0.75", linewidth=0.6)
+        else:
+            ax.set_xlim(0.5, 1.5)
+        ax.set_xlabel("ratio to GSC-HNN (log$_2$)" if ax.get_xscale() == "log" else "ratio to GSC-HNN (linear)")
+        ax.set_title(title, pad=4)
+        ax.grid(True, axis="x", which="major", linestyle=":", alpha=0.3)
+    axes[0].set_yticks(y)
+    axes[0].set_yticklabels([MODEL_LABELS[model] for model in models])
+    axes[0].invert_yaxis()
+    handles = [Line2D([0], [0], marker="o", linestyle="none", color="black", markersize=4, label="section"),
+               Line2D([0], [0], marker="s", linestyle="none", color="black", markersize=4, label="return")]
+    fig.legend(handles=handles, loc="upper center", bbox_to_anchor=(0.58, 0.98), ncol=2, frameon=False, fontsize=8)
+    fig.text(0.17, 0.115, "Means and seed SDs divided by a fixed GSC-HNN mean.", fontsize=6.2)
+    fig.text(0.17, 0.058, "Cloud errors are conditional; see coverage table.", fontsize=5.8)
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    outputs = []
+    for suffix in ("pdf", "png"):
+        target = output_dir / f"{stem}.{suffix}"
+        fig.savefig(target, dpi=300, bbox_inches="tight")
+        outputs.append(target)
+    plt.close(fig)
+    coverage_rows = []
+    for model in models:
+        for kind in ("section", "return"):
+            cov = cloud_coverage(rows[model], kind)
+            coverage_rows.append({"model": model, "geometry_metric": kind,
+                "available": cov.get("comparisons_available_total"),
+                "reference_eligible": cov.get("reference_eligible_total"),
+                "reference_ineligible": cov.get("reference_ineligible_total"),
+                "prediction_unavailable_on_eligible": cov.get("prediction_missing_on_eligible_total"),
+                "source": rows[model].get("_input_path")})
+    coverage_path = output_dir / f"{stem}_coverage.csv"
+    with coverage_path.open("w", newline="", encoding="utf-8") as handle:
+        writer = csv.DictWriter(handle, fieldnames=list(coverage_rows[0]))
+        writer.writeheader(); writer.writerows(coverage_rows)
+    audit_path = output_dir / f"{stem}_plot_audit.json"
+    audit_path.write_text(json.dumps({
+        "plot_schema": "spherical_dotplot_20261204",
+        "normalization": "each metric divided by the fixed GSC-HNN mean",
+        "axis_policy": "log when all mean-SD endpoints are positive, otherwise linear",
+        "input_sources": {model: {"path": rows[model].get("_input_path"), "sha256": rows[model].get("_input_sha256"),
+                                   "comparison_metadata": rows[model].get("_comparison_metadata")} for model in models},
+        "entries": audit_entries, "coverage": coverage_rows,
+    }, indent=2, allow_nan=False), encoding="utf-8")
+    return outputs + [coverage_path, audit_path]
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--inputs",
+        nargs="+",
+        type=Path,
+        default=[
+            RESULTS / "spherical_pendulum_meridian_5seed.json",
+            RESULTS / "gsympnet_spherical_pendulum_meridian_5seed.json",
+        ],
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=RESULTS / "figures" / "spherical_pendulum",
+    )
+    parser.add_argument(
+        "--stem",
+        default="spherical_pendulum_coverage",
+    )
+    args = parser.parse_args()
+
+    for output in render(merged_summary(args.inputs), args.output_dir, args.stem):
+        print(f"Wrote {output}")
+
+if __name__ == "__main__":
+    main()
