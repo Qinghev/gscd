@@ -112,11 +112,14 @@ def energy_fn(system: str, state) -> float:
 
 def _test_path(system: str) -> Path:
     root = REPO / "data" / system
+    if system == "fput" and (root / "test_recurrence.pt").is_file():
+        return root / "test_recurrence.pt"
+
     for name in ("test.pt", "test_long.pt"):
         path = root / name
         if path.is_file():
             return path
-    raise FileNotFoundError(f"No test.pt or test_long.pt found under {root}")
+    raise FileNotFoundError(f"No test trajectory found under {root}")
 
 
 def _checkpoint_model_name(path: Path, checkpoint: Dict[str, Any]) -> str:

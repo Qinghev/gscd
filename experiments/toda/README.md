@@ -14,8 +14,8 @@
 ```bash
 python scripts/evaluate_multi_ic.py --systems toda \
   --models gscd hnn node gsympnet --seeds 0 1 2 3 4 --device cuda:0 \
-  --output_stem multi_ic_toda_5seed
+  --output_stem multi_ic_toda_5seed_rerun
 python scripts/evaluate_toda_invariants.py --device cuda:0 \
-  --output_stem toda_invariants_5seed \
-  --figure_stem toda_time_curves_5seed
+  --output_stem toda_invariants_5seed_rerun \
+  --figure_stem toda_time_curves_5seed_rerun
 ```

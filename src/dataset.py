@@ -107,5 +107,7 @@ def load_dataset(data_dir: str,
     test_path = root / "test_long.pt"
     if not test_path.exists():
         test_path = root / "test.pt"
+    if root.name == "fput" and (root / "test_recurrence.pt").is_file():
+        test_path = root / "test_recurrence.pt"
     test_traj = torch.load(test_path, weights_only=True)
     return train_loader, val_loader, test_traj

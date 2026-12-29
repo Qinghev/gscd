@@ -12,7 +12,7 @@ python scripts/evaluate_multi_ic.py --systems phi4 \
   --models gscd hnn node gsympnet --seeds 0 1 2 3 4 --device cuda:0 \
   --output_stem phi4_multi_ic_5seed
 python scripts/evaluate_phi4_time_curves.py --device cuda:0 \
-  --output_stem phi4_time_curves_5seed
+  --output_stem phi4_time_curves_5seed_rerun
 ```
 
 The released `gsympnet_multi_ic_5seed.json` is a public subset of the original

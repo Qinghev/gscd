@@ -41,7 +41,10 @@ def checkpoint_path(system, model, seed):
 
 
 def train_log_path(system, model, seed):
-    return REPO / "checkpoints" / system / model / "multiseed" / f"seed_{seed}" / "train_log.json"
+    return (
+        REPO / "checkpoints" / system / model
+        / "multiseed_rerun" / f"seed_{seed}" / "train_log.json"
+    )
 
 
 def build_train_command(system, model, seed):
@@ -62,7 +65,7 @@ def build_train_command(system, model, seed):
         "--implicit_max_iters", str(args.get("implicit_max_iters", 5)),
         "--implicit_tol", str(args.get("implicit_tol", 1e-6)),
         "--seed", str(seed),
-        "--tag", f"multiseed/seed_{seed}",
+        "--tag", f"multiseed_rerun/seed_{seed}",
     ]
     if args.get("data_ratio", 1.0) != 1.0:
         cmd.extend(["--data_ratio", str(args["data_ratio"])])
@@ -72,8 +75,8 @@ def build_train_command(system, model, seed):
 
 
 def run_training(system, model, seed):
-    ckpt_path = checkpoint_path(system, model, seed)
     log_path = train_log_path(system, model, seed)
+    ckpt_path = log_path.with_name("best.pt")
     if ckpt_path.exists() and log_path.exists():
         print(f"Skipping cached training for {system}/{model}/seed_{seed}")
         return ckpt_path

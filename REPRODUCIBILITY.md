@@ -11,9 +11,9 @@ All reported models use float64, hidden width 128, rollout windows of length
 10, stride 10, batch size 32, Adam, and five seeds numbered 0 through 4.
 Per-checkpoint saved arguments in the artifact manifest are authoritative when
 a model-specific setting differs from these shared values. GSC-HNN, HNN, and
-NODE use tanh activations. The archived HNN-Implicit checkpoints use GELU;
-`src/model.py` retains GELU for that class so the released weights reconstruct
-their training-time map.
+NODE use tanh activations. The archived HNN-Implicit checkpoints use GELU.
+The implementation in `src/model.py` retains GELU to match the architecture
+of these checkpoints.
 
 ## Active benchmarks
 
@@ -78,8 +78,12 @@ for the revised spherical pendulum results.
 
 ## Training
 
-The multiseed driver reconstructs model-specific settings from saved checkpoint
-arguments and writes isolated `seed_0` through `seed_4` directories:
+The multiseed driver reads model settings from the released checkpoints.
+It saves new weights and logs under
+`checkpoints/<system>/<model>/multiseed_rerun/seed_<n>/`.
+Add `--use_existing` to evaluate the archived weights in `multiseed/`
+without retraining. For FPUT, both training and benchmark evaluation
+prefer `data/fput/test_recurrence.pt` when available.
 
 ```bash
 python scripts/run_multiseed_study.py \
